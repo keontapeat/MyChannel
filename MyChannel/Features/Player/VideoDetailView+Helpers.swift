@@ -270,6 +270,27 @@ extension VideoDetailView {
         return seconds.isFinite ? max(0, seconds) : 0
     }
 
+    private static let processingBlockedStatuses: Set<String> = [
+        "uploaded", "queued", "processing", "uploading", "transcode_failed", "failed"
+    ]
+
+    static func playbackDenialForProcessingStatus(_ raw: String?) -> String? {
+        guard let status = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              processingBlockedStatuses.contains(status) else { return nil }
+        switch status {
+        case "transcode_failed", "failed":
+            return "Processing failed. Try uploading again."
+        default:
+            return "This video is still processing"
+        }
+    }
+
+    var playbackCheckingMessage: String {
+        Self.playbackDenialForProcessingStatus(video.processingStatus)
+            .map { "\($0)…" }
+            ?? "Authorizing playback…"
+    }
+
     @MainActor
     func authorizeAndStartPlayback() async {
         authorizationGeneration &+= 1
@@ -283,6 +304,23 @@ extension VideoDetailView {
         currentVideoAd = nil
         adLoadTimeoutTask?.cancel()
         adLoadTimeoutTask = nil
+
+        // Offline downloads: play local file without network authorization.
+        if let offline = OfflineDownloadService.shared.offlinePlaybackBundle(for: video) {
+            guard !userExplicitlyClosed, generation == authorizationGeneration else { return }
+            playbackSession = offline.session
+            authorizedVideo = offline.playable
+            playbackAuthorization = .allowed
+            startContentPlayback()
+            return
+        }
+
+        // Fail fast for uploads still in the ingest/transcode pipeline.
+        if let processingMessage = Self.playbackDenialForProcessingStatus(video.processingStatus) {
+            guard !userExplicitlyClosed, generation == authorizationGeneration else { return }
+            playbackAuthorization = .blocked(processingMessage)
+            return
+        }
 
         // Members-only: block before we burn a playback session / start audio.
         if AppConfig.Features.enableMembershipPerks, video.isMembersOnly == true {
@@ -391,6 +429,14 @@ extension VideoDetailView {
             return
         } catch {
             guard !userExplicitlyClosed, generation == authorizationGeneration else { return }
+            // Network auth failed — still try a completed offline download.
+            if let offline = OfflineDownloadService.shared.offlinePlaybackBundle(for: video) {
+                playbackSession = offline.session
+                authorizedVideo = offline.playable
+                playbackAuthorization = .allowed
+                startContentPlayback()
+                return
+            }
             playerManager.pause()
             playbackAuthorization = .blocked(
                 (error as? LocalizedError)?.errorDescription ?? "Video unavailable"
@@ -810,9 +856,84 @@ extension VideoDetailView {
 
     func playNext(_ next: Video) {
         showUpNext = false
-        upNextCountdownTask?.cancel(); upNextCountdownTask = nil
+        upNextCountdownTask?.cancel()
+        upNextCountdownTask = nil
         trackRecommendationClick(next)
-        videoToPresent = next
+
+        // Persist progress for the video we're leaving.
+        if let userId = AppState.shared.currentUser?.id {
+            let position = activePlaybackTime
+            let duration = activePlaybackDuration
+            let leavingId = video.id
+            Task {
+                try? await WatchProgressService.shared.saveProgress(
+                    userId: userId,
+                    videoId: leavingId,
+                    position: position,
+                    duration: duration
+                )
+            }
+        }
+
+        authorizationTask?.cancel()
+        playbackRenewalTask?.cancel()
+        playbackRenewalTask = nil
+        adLoadTimeoutTask?.cancel()
+        adLoadTimeoutTask = nil
+
+        playerManager.pause()
+        playerManager.player?.replaceCurrentItem(with: nil)
+        GlobalVideoPlayerManager.shared.stopImmediately()
+
+        userExplicitlyClosed = false
+        hasStartedContentPlayback = false
+        isUsingGlobalPlayer = false
+        playbackAuthorization = .checking
+        playbackSession = nil
+        authorizedVideo = nil
+        membershipGateActive = false
+        showingYouTubeAd = false
+        currentVideoAd = nil
+        showUpNext = false
+        sortedChapters = []
+        trackedQuartiles = []
+        watchProgress = 0
+        hasWatchedThreshold = false
+        lastProgressSaveSecond = -1
+        isLiked = false
+        isDisliked = false
+        expandedDescription = false
+        recommendedVideos = []
+        currentViewCount = next.viewCount
+        video = next
+
+        if video.contentSource == .youtube && video.externalID != nil {
+            playbackAuthorization = .allowed
+        } else {
+            authorizationTask = Task { await authorizeAndStartPlayback() }
+            if let uid = AppState.shared.currentUser?.id {
+                Task { await HistoryService.shared.logStart(userId: uid, video: next) }
+            }
+        }
+
+        Task {
+            async let viewCountFetch = RealtimeViewTracker.shared.getViewCount(for: next.id)
+            async let recsFetch = recommendationService.recommendations(
+                for: next,
+                userId: appState.currentUser?.id,
+                limit: 20
+            )
+            let (latestCount, recs) = await (viewCountFetch, recsFetch)
+            await MainActor.run {
+                guard video.id == next.id else { return }
+                currentViewCount = latestCount
+                recommendedVideos = recs
+                if let chapters = next.chapters, !chapters.isEmpty {
+                    sortedChapters = chapters.sorted { $0.start < $1.start }
+                }
+            }
+            recommendationService.prefetchNextPlayerItem(from: recs)
+        }
     }
 
     func handleChannelTap(_ channelName: String) {
