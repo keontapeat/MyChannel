@@ -49,6 +49,7 @@ struct VideoMoreOptionsSheet: View {
     @State private var showRequestFeature = false
     @State private var selectedReportReason: VideoReportReason = .spam
     @State private var showReportReasonPicker = false
+    @State private var showBlockAfterReportPrompt = false
     @State private var isPinnedLocal: Bool = false
     
     private var isOwner: Bool {
@@ -79,7 +80,16 @@ struct VideoMoreOptionsSheet: View {
                     Button("Done") {
                         dismiss()
                     }
+                    .accessibilityLabel("Close more options")
                 }
+            }
+            .alert("Report submitted", isPresented: $showBlockAfterReportPrompt) {
+                Button("Block \(video.creator.displayName)", role: .destructive) {
+                    Task { await blockUser() }
+                }
+                Button("Not Now", role: .cancel) {}
+            } message: {
+                Text("Would you also like to block this creator? Their videos will be removed from your feed.")
             }
             .modifier(VideoOptionsDialogsModifier(
                 showReportReasonPicker: $showReportReasonPicker,
@@ -176,28 +186,28 @@ struct VideoMoreOptionsSheet: View {
                 }
             }
 
-            // Feature Video Option (for all users)
-            Button(action: {
-                showRequestFeature = true
-                feedback()
-            }) {
-                HStack {
-                    Label("Feature Video", systemImage: "star.fill")
-                    Spacer()
-                    Text("$$")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+            if AppConfig.Features.enableFeatureSlots {
+                Button(action: {
+                    showRequestFeature = true
+                    feedback()
+                }) {
+                    HStack {
+                        Label("Feature Video", systemImage: "star.fill")
+                        Spacer()
+                        Text("$$")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
                 }
-            }
 
-            // My Feature Slots — track requests & pay after approval
-            Button(action: {
-                showMyFeatureSlots = true
-                feedback()
-            }) {
-                HStack {
-                    Label("My Feature Slots", systemImage: "list.star")
-                    Spacer()
+                Button(action: {
+                    showMyFeatureSlots = true
+                    feedback()
+                }) {
+                    HStack {
+                        Label("My Feature Slots", systemImage: "list.star")
+                        Spacer()
+                    }
                 }
             }
         }
@@ -352,6 +362,9 @@ struct VideoMoreOptionsSheet: View {
             )
             await MainActor.run {
                 NotificationManager.shared.showSuccess("Report submitted. Thank you for keeping MyChannel safe.")
+                if !isOwner {
+                    showBlockAfterReportPrompt = true
+                }
             }
         } catch {
             await MainActor.run { NotificationManager.shared.showError(error.localizedDescription) }

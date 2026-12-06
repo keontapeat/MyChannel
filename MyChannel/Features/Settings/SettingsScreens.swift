@@ -272,6 +272,13 @@ struct SwitchAccountView: View {
 
 struct PurchasesView: View {
     @StateObject private var storeKit = StoreKitService.shared
+
+    private var activePlanPrice: String {
+        if let product = storeKit.products.first(where: { storeKit.purchasedProductIDs.contains($0.id) }) {
+            return "\(product.displayPrice) · billed through the App Store"
+        }
+        return "Billed through the App Store"
+    }
     
     var body: some View {
         List {
@@ -303,7 +310,7 @@ struct PurchasesView: View {
                                     .foregroundColor(.green)
                             }
                             
-                            Text("$4.99/month")
+                            Text(activePlanPrice)
                                 .font(.system(size: 14))
                                 .foregroundColor(.secondary)
                         }
@@ -321,7 +328,9 @@ struct PurchasesView: View {
                     }
                     
                     Button("Cancel subscription") {
-                        // Open cancel flow
+                        if let url = URL(string: "https://apps.apple.com/account/subscriptions") {
+                            UIApplication.shared.open(url)
+                        }
                     }
                     .foregroundColor(.red)
                 }
@@ -629,18 +638,9 @@ struct BackgroundDownloadsView: View {
     
     var body: some View {
         Form {
-            if !AppConfig.Features.enableSubscriptions {
-                // 🔥 FIX 2.1(b): Hide subscription upsell when IAPs not submitted
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Background & Downloads")
-                            .font(.system(size: 16, weight: .semibold))
-                        Text("Background play and downloads will be available with a future update.")
-                            .font(.system(size: 14))
-                            .foregroundColor(.secondary)
-                    }
-                }
-            } else if storeKit.isPremium {
+            // When IAPs are not live, downloads are available without Plus.
+            // When IAPs are live, require Plus (storeKit.isPremium).
+            if !AppConfig.Features.enableSubscriptions || storeKit.isPremium {
                 Section {
                     Toggle(
                         "Background play",
@@ -715,7 +715,10 @@ struct BackgroundDownloadsView: View {
                         )
                     }
                     Button("Delete all downloads", role: .destructive) {
-                        settingsService.deleteAllDownloads()
+                        Task {
+                            await OfflineDownloadService.shared.deleteAllDownloads()
+                            settingsService.deleteAllDownloads()
+                        }
                     }
                 }
             } else {

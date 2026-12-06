@@ -189,7 +189,7 @@ final class StoreKitService: ObservableObject {
         print("🛍️ [StoreKit] SIMULATOR: Simulating purchase for \(plan.displayName)")
         try await Task.sleep(nanoseconds: 500_000_000)
         // Simulate Firestore activation on simulator
-        try await SubscriptionService.shared.activatePlusSubscription()
+        try? await SubscriptionService.shared.activatePlusSubscription()
         return true
         #else
         if products.isEmpty {

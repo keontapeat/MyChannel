@@ -1,0 +1,37 @@
+---
+description: Video thumbnails must crop inside a fixed frame and never expand the card
+globs: "**/*.swift"
+alwaysApply: false
+---
+
+# Thumbnail crop
+
+A video thumbnail is a fixed slot. The image is cropped to fit that slot. The card never grows to the photo.
+
+## Required order
+
+1. Image is `.resizable().scaledToFill()`.
+2. The container calls `thumbnailCrop(width:height:cornerRadius:)` from `View+Extensions.swift`.
+3. Duration badges and progress bars are overlays after the crop.
+
+```swift
+image
+    .resizable()
+    .scaledToFill()
+.thumbnailCrop(width: width, height: height, cornerRadius: 12)
+```
+
+`thumbnailCrop` sets the frame, then `.clipped()`, then the rounded mask. All three are required. `.clipShape` alone does not stop a portrait photo from expanding a horizontal row.
+
+## Never
+
+- `.scaledToFill()` on a video thumbnail without a fixed width and height on the same container.
+- `.frame(height:)` with no width on a thumbnail in a horizontal scroll.
+- `.drawingGroup()` on a thumbnail. It rasterizes the unclipped image and the card grows.
+- `.scaledToFit()` for a feed thumbnail. Empty bars mean the crop failed.
+
+16:9 cards use height = width * 9 / 16. Poster cards (movies) may use a taller fixed frame, still with `thumbnailCrop`.
+
+## Title slot
+
+Horizontal video rows align to the top. Every title under a thumbnail uses `videoTitleSlot(width:)`, which reserves two lines. A one-line title must not make that card shorter, or the row centers the cards and the thumbnail rises.

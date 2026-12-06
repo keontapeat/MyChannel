@@ -559,8 +559,19 @@ class AuthenticationManager: ObservableObject {
             throw NSError(domain: "AuthenticationManager", code: 1, userInfo: [NSLocalizedDescriptionKey: "No authenticated user"])
         }
         
-        // Delete Firebase Auth account
-        try await user.delete()
+        do {
+            try await user.delete()
+        } catch {
+            let nsError = error as NSError
+            if nsError.code == AuthErrorCode.requiresRecentLogin.rawValue {
+                throw NSError(
+                    domain: "AuthenticationManager",
+                    code: AuthErrorCode.requiresRecentLogin.rawValue,
+                    userInfo: [NSLocalizedDescriptionKey: "Sign out, sign back in, then delete your account. Apple requires a recent login."]
+                )
+            }
+            throw error
+        }
         
         // Clear local state
         await MainActor.run {

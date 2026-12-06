@@ -94,6 +94,10 @@ extension AdsService {
             print("👑 [Ads] Premium subscriber — no ads served")
             return nil
         }
+
+        if video.madeForKids == true {
+            return nil
+        }
         
         // �🔥 MONETIZATION CHECK: Show ads only if monetization is enabled
         let shouldShowAds = video.monetization?.isMonetized ?? true // Default to true if no monetization settings

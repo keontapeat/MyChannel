@@ -181,8 +181,7 @@ private struct CategoryVideoCard: View {
                                     .foregroundColor(.secondary)
                             )
                     }
-                    .frame(height: 100)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .thumbnailCrop(width: 160, height: 90, cornerRadius: 10)
 
                     // Duration badge
                     if video.duration > 0 {

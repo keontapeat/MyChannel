@@ -55,7 +55,7 @@ struct AIRecommendationsSection: View {
             } else {
                 // Horizontal scrolling video cards
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
+                    HStack(alignment: .top, spacing: 12) {
                         ForEach(recommendedVideos) { video in
                             AIRecommendedVideoCard(video: video, onTap: {
                                 onPlayVideo(video)
@@ -158,9 +158,7 @@ struct AIRecommendedVideoCard: View {
                                 )
                         }
                     )
-                    .frame(width: 180, height: 100)
-                    .clipped()
-                    .cornerRadius(12)
+                    .thumbnailCrop(width: 180, height: 101, cornerRadius: 12)
                     .onAppear {
                         // ⚡ PERF: Prefetch thumbnail
                         if let url = URL(string: video.thumbnailURL) {
@@ -185,9 +183,7 @@ struct AIRecommendedVideoCard: View {
                 Text(video.title)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(AppTheme.Colors.textPrimary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .frame(width: 180, alignment: .leading)
+                    .videoTitleSlot(width: 180)
                 
                 // Creator + views
                 HStack(spacing: 4) {

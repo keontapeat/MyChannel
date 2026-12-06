@@ -442,7 +442,9 @@ final class VideoFirestoreService: ObservableObject {
                     createdAt: AppState.shared.currentUser?.createdAt ?? Date()
                 )
 
-                let thumbnailURL = (d["thumbnailUrl"] as? String) ?? (d["thumbnailURL"] as? String) ?? ""
+                let thumbnailURL = Video.sanitizedThumbnailURL(
+                    (d["thumbnailUrl"] as? String) ?? (d["thumbnailURL"] as? String) ?? ""
+                )
                 let videoURL = (d["videoUrl"] as? String) ?? (d["videoURL"] as? String) ?? ""
                 let categoryRaw = (d["category"] as? String)?.lowercased() ?? "entertainment"
                 let category = VideoCategory(rawValue: categoryRaw) ?? .entertainment
@@ -612,7 +614,7 @@ final class VideoFirestoreService: ObservableObject {
                     id: doc.documentID,
                     title: d["title"] as? String ?? "",
                     description: d["description"] as? String ?? "",
-                    thumbnailURL: d["thumbnailUrl"] as? String ?? d["thumbnailURL"] as? String ?? "",
+                    thumbnailURL: Video.sanitizedThumbnailURL(d["thumbnailUrl"] as? String ?? d["thumbnailURL"] as? String ?? ""),
                     videoURL: rawVideoUrl,
                     duration: (d["duration"] as? Double) ?? 0,
                     viewCount: viewCount,
@@ -633,8 +635,9 @@ final class VideoFirestoreService: ObservableObject {
                 }
             }
             
-            print("🔥 [VideoFirestoreService] Successfully loaded \(videos.count) public videos for home feed")
-            return videos
+            let unique = Self.collapseDuplicateUploads(videos)
+            print("🔥 [VideoFirestoreService] Successfully loaded \(unique.count) public videos for home feed")
+            return unique
         } catch {
             print("🚨 [VideoFirestoreService] Error fetching public videos: \(error)")
             return []
@@ -642,6 +645,42 @@ final class VideoFirestoreService: ObservableObject {
         #else
         return []
         #endif
+    }
+
+    /// One card per title. Placeholder "Default User" copies are dropped when a real
+    /// creator already uploaded that title. The founder copy wins ties.
+    static func collapseDuplicateUploads(_ videos: [Video]) -> [Video] {
+        func key(_ title: String) -> String {
+            title.lowercased()
+                .replacingOccurrences(of: "[^a-z0-9]+", with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+        }
+        func isPlaceholder(_ video: Video) -> Bool {
+            let name = video.creator.displayName.lowercased()
+            let username = video.creator.username.lowercased()
+            return name == "default user" || username == "defaultuser" || username == "default_user"
+        }
+        func isFounder(_ video: Video) -> Bool {
+            let username = video.creator.username.lowercased()
+            let name = video.creator.displayName.lowercased()
+            return username == "keontapeat" || name == "keonta peat"
+        }
+
+        var best: [String: Video] = [:]
+        var order: [String] = []
+        for video in videos where !video.title.trimmingCharacters(in: .whitespaces).isEmpty {
+            let titleKey = key(video.title)
+            guard !titleKey.isEmpty else { continue }
+            if let existing = best[titleKey] {
+                let replace = (isPlaceholder(existing) && !isPlaceholder(video))
+                    || (isFounder(video) && !isFounder(existing))
+                if replace { best[titleKey] = video }
+            } else {
+                order.append(titleKey)
+                best[titleKey] = video
+            }
+        }
+        return order.compactMap { best[$0] }.filter { !isPlaceholder($0) }
     }
     
     // ⚡ PERFORMANCE: Paginated fetch with last document tracking
@@ -727,7 +766,7 @@ final class VideoFirestoreService: ObservableObject {
                     id: doc.documentID,
                     title: d["title"] as? String ?? "",
                     description: d["description"] as? String ?? "",
-                    thumbnailURL: (d["thumbnailUrl"] as? String) ?? (d["thumbnailURL"] as? String) ?? "",
+                    thumbnailURL: Video.sanitizedThumbnailURL((d["thumbnailUrl"] as? String) ?? (d["thumbnailURL"] as? String) ?? ""),
                     videoURL: (d["videoUrl"] as? String) ?? (d["videoURL"] as? String) ?? "",
                     duration: (d["duration"] as? Double) ?? 0,
                     viewCount: finalViewCount, // 🔥 FIX: Use the synced count

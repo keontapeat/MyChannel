@@ -8,6 +8,26 @@
 import SwiftUI
 
 extension View {
+    /// Crops a thumbnail into a fixed slot. Call this on the image container, after
+    /// `.resizable().scaledToFill()`, and before badges. A portrait photo must never
+    /// expand the card.
+    /// Reserves two title lines so a short title cannot shrink the card and
+    /// shift the thumbnail in a horizontal row.
+    func videoTitleSlot(width: CGFloat, height: CGFloat = 36) -> some View {
+        self
+            .lineLimit(2)
+            .multilineTextAlignment(.leading)
+            .frame(width: width, height: height, alignment: .topLeading)
+    }
+
+    func thumbnailCrop(width: CGFloat, height: CGFloat, cornerRadius: CGFloat = 12) -> some View {
+        self
+            .frame(width: width, height: height)
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
+
     /// Applies a subtle press animation
     func pressAnimation() -> some View {
         self

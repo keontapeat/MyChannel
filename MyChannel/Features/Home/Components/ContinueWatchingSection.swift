@@ -46,7 +46,7 @@ struct ContinueWatchingSection: View {
                     
                     // Horizontal Scroll
                     ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: 12) {
+                        LazyHStack(alignment: .top, spacing: 12) {
                             ForEach(continueWatchingVideos) { item in
                                 HomeContinueWatchingCard(
                                     item: item,
@@ -171,8 +171,7 @@ struct HomeContinueWatchingCard: View {
                                 ShimmerView()
                             )
                     }
-                    .frame(width: 180, height: 100)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .thumbnailCrop(width: 180, height: 101, cornerRadius: 10)
                     
                     // Progress Bar
                     GeometryReader { geo in
@@ -242,8 +241,7 @@ struct HomeContinueWatchingCard: View {
                 Text(item.video.title)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(.primary)
-                    .lineLimit(2)
-                    .frame(width: 180, alignment: .leading)
+                    .videoTitleSlot(width: 180)
                 
                 // Channel
                 Text(item.video.creator.displayName)

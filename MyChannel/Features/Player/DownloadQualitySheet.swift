@@ -13,7 +13,6 @@ import Network
 struct DownloadQualitySheet: View {
     let video: Video
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var premiumService = PremiumService.shared
     @StateObject private var offlineService = OfflineDownloadService.shared
     @StateObject private var subscriptionService = SubscriptionService.shared
     @State private var selectedQuality: DownloadQuality = .medium
@@ -189,7 +188,7 @@ struct DownloadQualitySheet: View {
                     .foregroundColor(.blue)
                     .font(.caption)
                 
-                Text("Downloads expire after 48 hours")
+                Text("Downloads expire after 30 days")
                     .font(.caption)
                     .foregroundColor(.secondary)
                 
@@ -246,7 +245,7 @@ struct DownloadQualitySheet: View {
             .foregroundColor(.white)
             .cornerRadius(12)
         }
-        .disabled(isDownloading || (AppConfig.Features.enableSubscriptions && !subscriptionService.isPlusSubscriber && !premiumService.isPremium))
+        .disabled(isDownloading || (AppConfig.Features.enableSubscriptions && !subscriptionService.isPlusSubscriber && !StoreKitService.shared.isPremium))
         .padding()
     }
     
@@ -268,7 +267,7 @@ struct DownloadQualitySheet: View {
         // Check premium via Firestore-backed subscription
         // 🔥 FIX 2.1(b): Skip premium check when IAPs not submitted
         if AppConfig.Features.enableSubscriptions {
-            guard subscriptionService.isPlusSubscriber || premiumService.isPremium else {
+            guard subscriptionService.isPlusSubscriber || StoreKitService.shared.isPremium else {
                 await MainActor.run {
                     showingPremiumAlert = true
                 }
@@ -285,8 +284,8 @@ struct DownloadQualitySheet: View {
             return
         }
         
-        // Check if already downloaded via offline service
-        if offlineService.isVideoAvailableOffline(video.id) || offlineService.downloads.contains(where: { $0.videoId == video.id }) {
+        // Check if already downloaded / in progress (failed records are retryable).
+        if offlineService.isVideoAvailableOffline(video.id) || offlineService.hasDownload(videoId: video.id) {
             await MainActor.run {
                 errorMessage = "This video is already downloaded."
                 showingError = true
@@ -300,7 +299,7 @@ struct DownloadQualitySheet: View {
         }
         
         do {
-            try await offlineService.downloadVideo(video, quality: selectedQuality)
+            try await offlineService.downloadVideoResolvingURL(video, quality: selectedQuality)
             
             await monitorDownloadProgress(videoId: video.id)
             

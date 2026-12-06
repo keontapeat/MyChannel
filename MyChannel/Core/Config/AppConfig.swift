@@ -228,12 +228,23 @@ struct AppConfig {
         static let enablePushNotifications = true
         static let enableDeepLinks = true
         static let enableOfflineDownload = true
-        // 🔥 FIX 2.1(b) / ASC blocker: Hide subscription purchase UI until Plus IAPs
-        // are Ready for Sale AND App Store Connect accepts the Review screenshot.
-        // ASC is currently failing all IAP screenshot uploads ("error uploading your
-        // screenshot") while products sit in Developer Rejected — keep OFF so Review
-        // never hits a broken buy flow. Flip to `true` after Monthly+Annual clear review.
-        static let enableSubscriptions = false
+        // 🔥 Guideline 2.1(b) / 3.1.2(c): Subscription UI must be visible and functional
+        // during App Review so reviewers can verify the EULA link and purchase flow.
+        // Ensure com.mychannel.plus.monthly and com.mychannel.plus.annual are
+        // "Ready for Sale" in App Store Connect and the Paid Apps Agreement is accepted.
+        static let enableSubscriptions = true
+
+        // 🔒 Guideline 5.2.2 / 5.2.3: Live TV temporarily disabled pending licensing
+        // documentation. Re-enable once signed contracts are attached in ASC.
+        static let enableLiveTV = false
+
+        // 🔒 Guideline 5.2.3: Third-party catalog / streaming gated pending licensing docs.
+        // Covers: archive.org movie streams, TMDB metadata/discovery, YouTube Data API
+        // calls, and all hardcoded `contentSource: .youtube` video feeds (Detroit/Flint
+        // artists, COD gaming, trending friend-channel pulls).
+        // Flip to `true` ONLY after signed licensing agreements are uploaded to the
+        // "App Review Information → Attachment" section in App Store Connect.
+        static let enableThirdPartyCatalog = false
         // 🔥 FIX 3.1.1: Creator payouts (B2B disbursements from platform → creator)
         // are NOT subject to Apple Guideline 3.1.1 — that rule covers charging
         // viewers for digital goods, not paying out creators.
@@ -247,6 +258,8 @@ struct AppConfig {
         // surfaces. Skill wagering needs Apple 5.3 licensing + geo clearance.
         // Keep OFF until legal/licensing lands, then flip to `true`.
         static let enableCreatorMonetization = false
+        // Paid homepage slots stay off until a server verifies the Apple transaction.
+        static let enableFeatureSlots = false
         /// Audio-only background continuation while app is backgrounded (Guideline 2.5.4).
         static let enableBackgroundPlay = true
         // Disable mock data in TestFlight/app store; allow in debug
@@ -289,10 +302,10 @@ struct AppConfig {
         static let enableAppClipAndWidgets = false         // Phase 55
 
         // Wave 12 — Monetization Depth (56–60) — gated by enableCreatorMonetization
-        static let enableShoppableVideo = true             // Phase 56
+        static let enableShoppableVideo = false            // Phase 56 — hidden until checkout is live
         static let enableCreatorFund = false               // Phase 57
         static let enableAdYieldV2 = false                 // Phase 58
-        static let enableTieredSubscriptions = true        // Phase 59
+        static let enableTieredSubscriptions = false       // Phase 59 — only the two Plus products are in App Store Connect
         static let enableVirtualGifts = false              // Phase 60 (IAP-only)
 
         // Wave 13 — Global Scale (61–65)
@@ -310,7 +323,7 @@ struct AppConfig {
         static let enablePublicCreatorAPI = false          // Phase 70
 
         // Wave 15 — Trust & Safety (71–75)
-        static let enableKidsMode = true                   // Phase 71
+        static let enableKidsMode = false                  // Phase 71 — hidden until the PIN gate is review-ready
         static let enableDSACompliance = false             // Phase 72
         static let enableC2PAProvenance = false            // Phase 73
         static let enableCopyrightMatchV2 = false          // Phase 74
@@ -318,7 +331,7 @@ struct AppConfig {
 
         // Wave 16 — AI-Native UX (76–80)
         static let enableAmbientAgent = false              // Phase 76
-        static let enableConversationalSearch = true      // Phase 77
+        static let enableConversationalSearch = false     // Phase 77 — Ask AI is not wired to a real model
         static let enableAIHost = false                    // Phase 78
         static let enableSmartClipping = true             // Phase 79
         static let enableGenerativeThumbnails = false      // Phase 80
@@ -327,8 +340,8 @@ struct AppConfig {
         static let enableEsportsHub = false                // Phase 81
         static let enableSportsLiveCards = false           // Phase 82
         static let enableGameClipSDK = false               // Phase 83
-        static let enableWatchParties = true               // Phase 84
-        static let enableInteractiveLive = true            // Phase 85
+        static let enableWatchParties = false              // Phase 84 — hidden until parties complete a real session
+        static let enableInteractiveLive = false           // Phase 85
 
         // Wave 18 — Platforms II (86–90) — platform targets, not flags. Kept for parity.
         static let enableVisionProV2 = false               // Phase 90 visionOS
@@ -452,8 +465,8 @@ struct AppConfig {
 
         // Wave 35 — Live & Real-Time Experiences (171–175)
         static let enableUltraLowLatencyLiveV2 = false     // Phase 171
-        static let enableLiveCommerce = true                // Phase 172
-        static let enableMultiHostLive = true               // Phase 173
+        static let enableLiveCommerce = false               // Phase 172 — hidden until checkout is live
+        static let enableMultiHostLive = false              // Phase 173
         static let enableLiveCaptions = true               // Phase 174
         static let enableLiveAnalyticsDashboard = false    // Phase 175
 
@@ -467,7 +480,7 @@ struct AppConfig {
         // MARK: - Phase 181–200 Flags (Deep Roadmap VII)
 
         // Wave 37 — Community Trust & Safety v2 (181–185)
-        static let enableCommunityNotes = true             // Phase 181
+        static let enableCommunityNotes = false            // Phase 181 — hidden until notes persist and moderate
         static let enableReputationKarma = false            // Phase 182
         static let enableAppealDispute = true               // Phase 183
         static let enableParentalControls = true            // Phase 184
@@ -734,7 +747,7 @@ struct AppConfig {
 
         // Wave 74: Creator Revenue Products (366–370)
         static let enableSubscriptionRetention = false           // Phase 366
-        static let enableMembershipPerks = true           // Phase 367
+        static let enableMembershipPerks = false          // Phase 367 — channel memberships are not the submitted Plus products
         static let enableSponsorshipMatchmaking = false          // Phase 368
         static let enableAffiliateCommerceOptimization = false   // Phase 369
         static let enableRevenueScenarioPlanner = false          // Phase 370
@@ -907,12 +920,26 @@ struct AppConfig {
         static let flicks = "mychannel://flicks"
     }
     
+    // MARK: - Legal & App Store URLs (must match App Store Connect metadata)
+    struct Legal {
+        static let siteBaseURL = "https://mychannel.live"
+        static var termsOfServiceURL: URL {
+            URL(string: "\(siteBaseURL)/terms")!
+        }
+        static var privacyPolicyURL: URL {
+            URL(string: "\(siteBaseURL)/privacy")!
+        }
+        static var supportURL: URL {
+            URL(string: "\(siteBaseURL)/support")!
+        }
+    }
+
     // MARK: - Social Media
     struct Social {
         static let twitterHandle = "@MyChannelApp"
         static let instagramHandle = "@MyChannelApp"
-        static let websiteURL = "https://www.mychannel.app"
-        static let supportEmail = "support@mychannel.app"
+        static let websiteURL = Legal.siteBaseURL
+        static let supportEmail = "support@mychannel.live"
         static let enableAppleLogin = true
         static let enableGoogleLogin = true
         static let enableFacebookLogin = false

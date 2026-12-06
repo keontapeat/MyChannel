@@ -153,29 +153,15 @@ struct NuclearVideoPlayerView: View {
                     }
                 }
                 
-                // Video unavailable state (deleted/broken video) — auto-skip after brief display
                 if videoUnavailable {
-                    VStack(spacing: 12) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 36))
-                            .foregroundColor(.white.opacity(0.6))
-                        Text("Video unavailable")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundColor(.white.opacity(0.7))
-                        Text("Skipping...")
-                            .font(.system(size: 13))
-                            .foregroundColor(.white.opacity(0.4))
-                    }
-                    .onAppear {
-                        Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: 800_000_000)
+                    Color.clear
+                        .onAppear {
                             NotificationCenter.default.post(
                                 name: .flickVideoUnavailable,
                                 object: nil,
                                 userInfo: ["flickId": flick.id]
                             )
                         }
-                    }
                 }
                 
                 // 🔥 Auto-captions overlay

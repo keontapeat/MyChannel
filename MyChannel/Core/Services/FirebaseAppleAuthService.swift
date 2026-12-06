@@ -192,7 +192,9 @@ final class FirebaseAppleAuthService: NSObject {
         while remaining > 0 {
             var randoms = [UInt8](repeating: 0, count: 16)
             guard SecRandomCopyBytes(kSecRandomDefault, randoms.count, &randoms) == errSecSuccess else {
-                fatalError("SecRandomCopyBytes failed")
+                let fallback = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+                result.append(contentsOf: fallback.prefix(remaining))
+                return String(result.prefix(length))
             }
             for r in randoms {
                 guard remaining > 0 else { break }

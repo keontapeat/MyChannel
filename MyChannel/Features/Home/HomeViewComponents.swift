@@ -438,7 +438,7 @@ struct MinimalCategoriesSection: View {
 
             // Carousel
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 16) {
+                LazyHStack(alignment: .top, spacing: 16) {
                     ForEach(Array(current.prefix(18).enumerated()), id: \.offset) { index, video in
                         MinimalVideoCard(
                             video: video,
@@ -637,7 +637,10 @@ struct TopArtistsListView: View {
     @ObservedObject private var rankService = TopRankMLService.shared
 
     private var orderedRankings: [TopRankedUser] {
-        rankService.topArtists.isEmpty ? TopRankMLService.fallbackTopArtists : rankService.topArtists
+        if !AppConfig.Features.enableThirdPartyCatalog {
+            return rankService.topArtists
+        }
+        return rankService.topArtists.isEmpty ? TopRankMLService.fallbackTopArtists : rankService.topArtists
     }
 
     var body: some View {
@@ -685,7 +688,8 @@ struct TopFilmmakersListView: View {
     @ObservedObject private var rankService = TopRankMLService.shared
 
     private var orderedRankings: [TopRankedUser] {
-        rankService.topFilmmakers.isEmpty ? TopRankMLService.fallbackTopFilmmakers : rankService.topFilmmakers
+        guard AppConfig.Features.enableThirdPartyCatalog else { return [] }
+        return rankService.topFilmmakers.isEmpty ? TopRankMLService.fallbackTopFilmmakers : rankService.topFilmmakers
     }
 
     var body: some View {
@@ -727,7 +731,10 @@ struct TopChannelsListView: View {
     @ObservedObject private var rankService = TopRankMLService.shared
 
     private var orderedRankings: [TopRankedUser] {
-        rankService.topChannels.isEmpty ? TopRankMLService.fallbackTopChannels : rankService.topChannels
+        if !AppConfig.Features.enableThirdPartyCatalog {
+            return rankService.topChannels
+        }
+        return rankService.topChannels.isEmpty ? TopRankMLService.fallbackTopChannels : rankService.topChannels
     }
 
     var body: some View {
@@ -896,22 +903,38 @@ struct ForYouSection: View {
     }()
     @State private var isLoading = false
     
+    /// A card only stays if it has a real remote thumbnail and a playable upload.
+    /// Broken images, seed clips, and the placeholder account never render.
+    private func canShowInForYou(_ video: Video) -> Bool {
+        guard Video.isValidThumbnailURL(video.thumbnailURL) else { return false }
+        let thumb = video.thumbnailURL.lowercased()
+        if thumb.hasPrefix("asset://") || thumb.hasPrefix("file://") { return false }
+        let name = video.creator.displayName.lowercased()
+        let username = video.creator.username.lowercased()
+        if name == "default user" || username == "defaultuser" || name == "featured" { return false }
+        if video.id.hasPrefix("free_") || video.id.hasPrefix("featured_") || video.id.hasPrefix("yt_") { return false }
+        let title = video.title.lowercased()
+        if title.contains("cooking with kya") || title.contains("screen recording 2025") { return false }
+        if name == "shot by keonta" || username == "sbkeonta_" || username == "shotbykeonta" || username == "keontapeat" {
+            return false
+        }
+        let url = video.videoURL.lowercased()
+        guard !url.isEmpty, !url.hasPrefix("file://") else { return false }
+        if !AppConfig.Features.enableThirdPartyCatalog {
+            if video.contentSource == .youtube || url.contains("youtube.com") || url.contains("youtu.be") || url.contains("example.com") {
+                return false
+            }
+        }
+        return true
+    }
+
     /// Last-resort view-level filter — blocks videos from rendering regardless of data source
     private var safeForYouVideos: [Video] {
-        forYouVideos.filter { video in
-            let t = video.title.lowercased()
-            if t.contains("cooking with kya") { return false }
-            if t.contains("screen recording 2025") { return false }
-            let d = video.creator.displayName.lowercased()
-            if d == "shot by keonta" { return false }
-            let u = video.creator.username.lowercased()
-            if u == "sbkeonta_" || u == "shotbykeonta" || u == "keontapeat" { return false }
-            return true
-        }
+        forYouVideos.filter(canShowInForYou)
     }
     
     var body: some View {
-        if !safeForYouVideos.isEmpty || appState.isAuthenticated {
+        if isLoading || !safeForYouVideos.isEmpty {
             MinimalSection(
                 title: "For You",
                 seeAllAction: onSeeAllExplore
@@ -988,7 +1011,7 @@ struct ForYouSection: View {
             let videoIds = recResponse.recommendations.map { $0.video_id }
             print("🤖 [HomeView] AI recommendations: \(videoIds.count) videos (personalization: \(Int(recResponse.personalization_score * 100))%)")
             let recVideos = (try? await VideoFirestoreService.shared.fetchMultipleVideos(videoIds: Array(videoIds.prefix(20)))) ?? []
-            let filtered = excludeOwn(recVideos)
+            let filtered = excludeOwn(recVideos).filter(canShowInForYou)
             print("🤖 [ForYou] AI recommendations: \(recVideos.count) → \(filtered.count) after filtering")
             if !filtered.isEmpty {
                 await MainActor.run {
@@ -1009,7 +1032,7 @@ struct ForYouSection: View {
             includeNewCreators: true
         )
 
-        let filteredFair = excludeOwn(fairFeedVideos)
+        let filteredFair = excludeOwn(fairFeedVideos).filter(canShowInForYou)
         print("🚀 [ForYou] Fair discovery: \(fairFeedVideos.count) → \(filteredFair.count) after filtering")
         if !filteredFair.isEmpty {
             forYouVideos = filteredFair
@@ -1023,54 +1046,9 @@ struct ForYouSection: View {
         
         // Final fallback: Use home feed that includes uploaded videos
         let rawFeed = await personalizedService.generateHomeFeed(limit: 12)
-        var feed = excludeOwn(rawFeed)
+        let feed = excludeOwn(rawFeed).filter(canShowInForYou)
         print("📱 [ForYou] Final fallback: \(rawFeed.count) → \(feed.count) after filtering")
-        
-        // Add featured video "Juicy Booty Banger" at the beginning (fake video - thumbnail only)
-        // IMPORTANT: Make sure the image in Assets.xcassets is named exactly "JuicyBootyBangerThumbnail" (case-sensitive)
-        let assetName = "JuicyBootyBangerThumbnail"
-        let thumbnailURL: String
-        if UIImage(named: assetName) != nil {
-            thumbnailURL = "asset://\(assetName)"
-            print("✅ Found asset: \(assetName)")
-        } else {
-            // Fallback to placeholder if asset not found
-            thumbnailURL = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
-            print("⚠️ Asset '\(assetName)' not found in Assets.xcassets - using placeholder")
-        }
-        
-        let featuredVideo = Video(
-            id: "featured_juicy_booty_banger",
-            title: "Juicy Booty Banger",
-            description: "Content that gets people's attention",
-            thumbnailURL: thumbnailURL,
-            videoURL: "", // No actual video - just showing thumbnail
-            duration: 180,
-            viewCount: 5_000_000, // High view count to ensure it's at the top
-            likeCount: 250_000,
-            creator: User(
-                username: "featured",
-                displayName: "Featured",
-                email: "noreply@mychannel.com",
-                profileImageURL: nil,
-                subscriberCount: 1_000_000,
-                isVerified: true,
-                isCreator: true
-            ),
-            category: .entertainment,
-            tags: ["featured", "viral", "trending"],
-            isPublic: true,
-            quality: [.quality720p],
-            aspectRatio: .landscape,
-            isLiveStream: false,
-            contentSource: .userUploaded,
-            externalID: nil,
-            isVerified: true
-        )
-        
-        // Prepend featured video to the feed
-        feed.insert(featuredVideo, at: 0)
-        
+
         await MainActor.run {
             forYouVideos = feed
             isLoading = false

@@ -465,10 +465,22 @@ service cloud.firestore {
       allow update, delete: if false;
     }
     
-    // Stories - open for signed-in users
+    // Stories - creator owns the doc. Other signed-in users may only bump the
+    // engagement counters (views / likes / comments / shares).
     match /stories/{storyId} {
       allow read: if true;
-      allow create, update, delete: if isSignedIn();
+      allow create: if isSignedIn()
+                    && request.resource.data.creatorId == request.auth.uid;
+      allow update: if isSignedIn() && (
+                      resource.data.creatorId == request.auth.uid
+                      || request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                           'viewCount', 'totalViewTime', 'lastViewed',
+                           'likeCount', 'commentCount', 'shareCount', 'engagementScore'
+                         ])
+                    )
+                    || isAdmin();
+      allow delete: if isSignedIn() && resource.data.creatorId == request.auth.uid
+                    || isAdmin();
 
       // Per-user like marker on a story
       match /likes/{userId} {
@@ -763,7 +775,10 @@ service cloud.firestore {
                           .hasAny(['banned','bannedAt','suspended','suspendedUntil',
                                    'suspendDays','shadowbanned','shadowbannedAt',
                                    'strikeCount','strikesCleared','lastStrikeAt',
-                                   'subscriberCount','subscribersCount']))
+                                   'subscriberCount','subscribersCount',
+                                   'isPlusSubscriber','subscriptionStatus',
+                                   'subscriptionStartDate','subscriptionEndDate',
+                                   'activeProductID']))
                     ) || (
                        // Legacy view/like rollups remain temporarily available
                        // while their callers migrate to trusted event aggregation.
@@ -1252,9 +1267,10 @@ service cloud.firestore {
       allow write: if isSignedIn();
     }
     
+    // Rankings are server-authored; clients must never write them.
     match /leaderboards/{document=**} {
       allow read: if true;
-      allow write: if isSignedIn();
+      allow write: if isAdmin();
     }
     
     // ========================================
@@ -1279,7 +1295,7 @@ service cloud.firestore {
     
     match /rankings/{document=**} {
       allow read: if true;
-      allow write: if isSignedIn();
+      allow write: if isAdmin();
     }
     
     match /competitor_rankings/{document=**} {
@@ -1569,9 +1585,12 @@ service cloud.firestore {
     }
     
     // 🔥 PERFORMANCE: Lightweight engagement rules
+    // Top-level likes: a user may only create/modify/remove their own like.
     match /likes/{document=**} {
       allow read: if true;
-      allow write: if isSignedIn();
+      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.userId == request.auth.uid
+                            || isAdmin();
     }
     
     // 🔒 Top-level `subscriptions` = PAID MyChannel+ entitlements (checked via
@@ -1877,17 +1896,8 @@ service cloud.firestore {
                     && request.resource.data.creatorId == request.auth.uid
                     && request.resource.data.status == 'pendingReview'
                     && request.resource.data.paymentStatus == 'unpaid';
-      // Creator may move their OWN approved booking into a paid state.
-      allow update: if isAdmin()
-                    || (isSignedIn()
-                        && resource.data.creatorId == request.auth.uid
-                        && resource.data.status == 'approvedAwaitingPayment'
-                        && request.resource.data.creatorId == resource.data.creatorId
-                        && request.resource.data.rank == resource.data.rank
-                        && request.resource.data.startDate == resource.data.startDate
-                        && request.resource.data.endDate == resource.data.endDate
-                        && request.resource.data.status in ['scheduled', 'active']
-                        && request.resource.data.paymentStatus == 'completed');
+      // Payment status is server-owned. Clients cannot mark a slot paid.
+      allow update: if isAdmin();
       allow delete: if isAdmin();
     }
     

@@ -112,23 +112,19 @@ class NuclearFlicksViewModel: ObservableObject {
                     parseFlickFromDocument(doc)
                 }
                 parsed = await validateFlicks(parsed)
-                parsed = mergePlayableFlicks(primary: parsed, fallback: mainVideoBackfill, minimumCount: 20)
-                if parsed.count < 10 {
-                    let demoBackfill = makeDemoFlicks()
-                    parsed = mergePlayableFlicks(primary: parsed, fallback: demoBackfill, minimumCount: 20)
-                    print("📺 [NuclearFlicks] Supplemented Flicks with playable catalog content")
-                }
+                let backfill = await validateFlicks(mainVideoBackfill)
+                parsed = mergePlayableFlicks(primary: parsed, fallback: backfill, minimumCount: parsed.count)
                 flicks = parsed
                 print("✅ [NuclearFlicks] Loaded \(flicks.count) playable Flicks")
                 preloadVideos(around: 0, count: 1)  // visible+1 — docs/launch-perf-flicks.md
             } else if !mainVideoBackfill.isEmpty {
-                flicks = mergePlayableFlicks(primary: mainVideoBackfill, fallback: makeDemoFlicks(), minimumCount: 20)
+                flicks = await validateFlicks(mainVideoBackfill)
                 print("✅ [NuclearFlicks] Loaded \(flicks.count) playable videos from public videos")
                 preloadVideos(around: 0, count: 1)  // visible+1 — docs/launch-perf-flicks.md
             } else {
                 // Silently fallback to demo data (no error - this is expected when starting)
-                flicks = makeDemoFlicks()
-                print("📺 [NuclearFlicks] No Flicks in Firestore yet. Showing \(flicks.count) demo Flicks.")
+                flicks = []
+                print("📺 [NuclearFlicks] No playable Flicks yet.")
                 preloadVideos(around: 0, count: 1)  // visible+1 — docs/launch-perf-flicks.md
             }
         } catch {
@@ -136,12 +132,12 @@ class NuclearFlicksViewModel: ObservableObject {
             print("🚨 [NuclearFlicks] Error loading from Firestore: \(error.localizedDescription)")
             
             // Don't show error to user - just fallback gracefully to demo content
-            flicks = makeDemoFlicks()
-            print("📺 [NuclearFlicks] Fallback to \(flicks.count) demo Flicks due to error")
+            flicks = []
+            print("📺 [NuclearFlicks] Load failed. Not showing sample clips.")
         }
         #else
-        flicks = makeDemoFlicks()
-        print("📺 [NuclearFlicks] Firebase not available. Showing \(flicks.count) demo Flicks.")
+        flicks = []
+        print("📺 [NuclearFlicks] Firebase not available.")
         #endif
 
         await hydrateFlickLikeState(for: flicks.map(\.id))
@@ -157,7 +153,7 @@ class NuclearFlicksViewModel: ObservableObject {
                 limit: limit
             )
             let freshIds = ids.filter { !servedRecommendationIDs.contains($0) }
-            let flickResults = await fetchFlicks(for: freshIds)
+            let flickResults = await validateFlicks(await fetchFlicks(for: freshIds))
             guard !flickResults.isEmpty else { return false }
             flicks = flickResults
             servedRecommendationIDs.formUnion(flickResults.map { $0.id })
@@ -366,10 +362,6 @@ class NuclearFlicksViewModel: ObservableObject {
         let baseId = id.components(separatedBy: "_loop_").first ?? id
         flicks.removeAll { flick in
             flick.id == id || flick.id == baseId || flick.id.hasPrefix("\(baseId)_loop_")
-        }
-        if flicks.count < 8 {
-            let backfill = mergePlayableFlicks(primary: flicks, fallback: makeDemoFlicks(), minimumCount: 20)
-            flicks = backfill
         }
     }
     
@@ -683,34 +675,6 @@ class NuclearFlicksViewModel: ObservableObject {
             merged.append(flick)
         }
         
-        if merged.count < minimumCount {
-            let reusableFallback = fallback.filter { isPlayableFlick($0) }
-            while merged.count < minimumCount, !reusableFallback.isEmpty {
-                for original in reusableFallback {
-                    guard merged.count < minimumCount else { break }
-                    let copy = NuclearFlick(
-                        id: "\(original.id)_loop_\(merged.count)",
-                        videoURL: original.videoURL,
-                        thumbnailURL: original.thumbnailURL,
-                        title: original.title,
-                        description: original.description,
-                        duration: original.duration,
-                        viewCount: original.viewCount,
-                        likeCount: original.likeCount,
-                        commentCount: original.commentCount,
-                        shareCount: original.shareCount,
-                        createdAt: original.createdAt,
-                        creator: original.creator,
-                        tags: original.tags,
-                        musicTrack: original.musicTrack,
-                        contentSource: original.contentSource,
-                        externalID: original.externalID
-                    )
-                    merged.append(copy)
-                }
-            }
-        }
-        
         return merged
     }
     
@@ -807,18 +771,26 @@ class NuclearFlicksViewModel: ObservableObject {
     }
 
     private func isPlayableVideo(_ video: Video) -> Bool {
-        if video.contentSource == .youtube {
-            return !(video.externalID ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if video.contentSource == .youtube || video.videoURL.lowercased().contains("youtube.com") || video.videoURL.lowercased().contains("youtu.be") {
+            return AppConfig.Features.enableThirdPartyCatalog
+                && !(video.externalID ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
+        if video.videoURL.lowercased().contains("example.com") { return false }
         if video.isLiveStream { return false }
         if video.duration <= 0 { return false }
         return isPlayableURLString(video.videoURL)
     }
     
     private func isPlayableFlick(_ flick: NuclearFlick) -> Bool {
-        if flick.contentSource == .youtube {
-            return !(flick.externalID ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if flick.contentSource == .youtube || flick.videoURL.lowercased().contains("youtube.com") || flick.videoURL.lowercased().contains("youtu.be") {
+            return AppConfig.Features.enableThirdPartyCatalog
+                && !(flick.externalID ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
+        if flick.videoURL.lowercased().contains("example.com") { return false }
+        let creatorName = flick.creator.displayName.lowercased()
+        let creatorUsername = flick.creator.username.lowercased()
+        if creatorName == "default user" || creatorUsername == "defaultuser" { return false }
+        if flick.id.hasPrefix("free_") || flick.id.hasPrefix("demo_") || flick.id.hasPrefix("featured_") { return false }
         if flick.duration <= 0 { return false }
         if flick.thumbnailURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
         return isPlayableURLString(flick.videoURL)
@@ -834,11 +806,7 @@ class NuclearFlicksViewModel: ObservableObject {
         let lowercased = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard isPlayableURLString(lowercased) else { return false }
         return lowercased.contains("firebasestorage.googleapis.com")
-            || lowercased.contains("storage.googleapis.com")
-            || lowercased.contains("commondatastorage.googleapis.com")
-            || lowercased.hasSuffix(".mp4")
             || lowercased.hasSuffix(".m3u8")
-            || lowercased.hasPrefix("file://")
     }
 
     private func videoToFlick(_ video: Video) -> NuclearFlick {

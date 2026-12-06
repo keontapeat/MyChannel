@@ -29,7 +29,7 @@ class PremiumService: ObservableObject {
     
     private func loadPremiumStatus() {
         // Load from UserDefaults or Keychain
-        isPremium = UserDefaults.standard.bool(forKey: "isPremium")
+        isPremium = false
         if let tierRaw = UserDefaults.standard.object(forKey: "premiumTier") as? String,
            let tier = PremiumTier(rawValue: tierRaw) {
             premiumTier = tier

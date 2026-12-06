@@ -51,7 +51,6 @@ struct MinimalVideoCard: View {
                         // AVPlayer and WKWebView (YouTube) since they render outside
                         // SwiftUI's layer hierarchy.
                         VideoLiveThumbnailView(video: video, cornerRadius: 12)
-                            .frame(width: resolvedWidth, height: resolvedHeight)
                     } else {
                         MultiSourceAsyncImage(
                             urls: video.posterCandidates,
@@ -59,23 +58,23 @@ struct MinimalVideoCard: View {
                                 image
                                     .resizable()
                                     .scaledToFill()
-                                    .frame(width: resolvedWidth, height: resolvedHeight)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             },
                             placeholder: {
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(Color(.systemGray6))
-                                    .frame(width: resolvedWidth, height: resolvedHeight)
-                                    .overlay(
-                                        Image(systemName: video.category.iconName)
-                                            .font(.system(size: 24))
-                                            .foregroundColor(.secondary)
+                                ZStack {
+                                    LinearGradient(
+                                        colors: [Color(.systemGray5), Color(.systemGray6)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
                                     )
+                                    Image(systemName: video.category.iconName)
+                                        .font(.system(size: 28, weight: .light))
+                                        .foregroundStyle(.secondary.opacity(0.6))
+                                }
                             }
                         )
-                        .drawingGroup() // ⚡ GPU flatten only for static images, safe here
                     }
                 }
+                .thumbnailCrop(width: resolvedWidth, height: resolvedHeight, cornerRadius: 12)
                 .overlay(
                     VStack {
                         Spacer()
