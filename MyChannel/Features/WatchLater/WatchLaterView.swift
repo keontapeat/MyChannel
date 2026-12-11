@@ -65,6 +65,7 @@ struct WatchLaterView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
+                        Button("Download all", action: downloadAllWatchLater)
                         Button("Clear Watched", action: clearWatchedItems)
                         Button("View Stats", action: { showingStats = true })
                         Divider()
@@ -305,6 +306,21 @@ struct WatchLaterView: View {
         }
     }
     
+    private func downloadAllWatchLater() {
+        guard OfflineDownloadService.shared.hasOfflineDownloadEntitlement else {
+            NotificationCenter.default.post(name: .navigateToPremium, object: nil)
+            return
+        }
+        HapticManager.shared.impact(style: .medium)
+        Task {
+            for item in watchLaterService.watchLaterItems {
+                guard !OfflineDownloadService.shared.hasDownload(videoId: item.videoId) else { continue }
+                guard let video = try? await VideoService.shared.fetchVideo(id: item.videoId) else { continue }
+                _ = try? await OfflineDownloadService.shared.downloadVideoResolvingURL(video)
+            }
+        }
+    }
+
     private func clearWatchedItems() {
         Task {
             do {
@@ -347,6 +363,7 @@ struct WatchLaterItemCard: View {
                 }
                 .frame(width: 120, height: 68)
                 .cornerRadius(8)
+                .youtubeDownloadBadge(videoId: item.videoId)
                 
                 // Progress Bar
                 if item.watchProgress > 0 {
@@ -417,6 +434,10 @@ struct WatchLaterItemCard: View {
                     }
                     
                     Spacer()
+
+                    if let video {
+                        YouTubeDownloadButton(video: video)
+                    }
                     
                     Button(action: { showingActionSheet = true }) {
                         Image(systemName: "ellipsis")
@@ -431,8 +452,14 @@ struct WatchLaterItemCard: View {
         .background(Color(.systemBackground))
         .cornerRadius(12)
         .shadow(color: .black.opacity(0.1), radius: 2, x: 0, y: 1)
+        .youtubeDownloadMenu(for: video)
         .confirmationDialog("Video Options", isPresented: $showingActionSheet) {
             Button("Play", action: onPlay)
+            if let video {
+                Button("Download") {
+                    Task { _ = try? await OfflineDownloadService.shared.downloadVideoResolvingURL(video) }
+                }
+            }
             if !item.isWatched {
                 Button("Mark as Watched", action: onMarkWatched)
             }

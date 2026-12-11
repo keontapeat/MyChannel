@@ -87,6 +87,8 @@ final class FlicksProgressRailView: UIView {
                 layer.backgroundColor = UIColor.white.withAlphaComponent(selected ? 1 : 0.35).cgColor
             }
             layer.cornerRadius = width / 2
+            layer.borderWidth = 0.5
+            layer.borderColor = UIColor.black.withAlphaComponent(0.85).cgColor
             y += height + spacing
         }
     }
@@ -97,9 +99,10 @@ final class FlicksProgressRailView: UIView {
         segmentLayers.forEach { $0.removeFromSuperlayer() }
         segmentLayers = (0..<targetCount).map { _ in
             let layer = CALayer()
-            layer.shadowColor = UIColor.white.cgColor
-            layer.shadowOpacity = 0.25
-            layer.shadowRadius = 4
+            layer.shadowColor = UIColor.black.cgColor
+            layer.shadowOpacity = 0.65
+            layer.shadowRadius = 2
+            layer.shadowOffset = CGSize(width: 0, height: 1)
             self.layer.addSublayer(layer)
             return layer
         }

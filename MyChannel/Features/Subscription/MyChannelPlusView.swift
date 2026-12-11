@@ -18,6 +18,8 @@ struct MyChannelPlusView: View {
     @State private var showingError = false
     @State private var errorMessage = ""
     @State private var isPurchasing = false
+    @State private var showingTerms = false
+    @State private var showingPrivacy = false
     
     var body: some View {
         ZStack {
@@ -90,6 +92,26 @@ struct MyChannelPlusView: View {
             Button("OK") {}
         } message: {
             Text(errorMessage)
+        }
+        .sheet(isPresented: $showingTerms) {
+            NavigationStack {
+                TermsView()
+                    .toolbar {
+                        ToolbarItem(placement: .navigationBarTrailing) {
+                            Button("Done") { showingTerms = false }
+                        }
+                    }
+            }
+        }
+        .sheet(isPresented: $showingPrivacy) {
+            NavigationStack {
+                PrivacyPolicyView()
+                    .toolbar {
+                        ToolbarItem(placement: .navigationBarTrailing) {
+                            Button("Done") { showingPrivacy = false }
+                        }
+                    }
+            }
         }
         .task {
             guard AppConfig.Features.enableSubscriptions else { return }
@@ -239,19 +261,49 @@ struct MyChannelPlusView: View {
     }
     
     // MARK: - Pricing Plans
-    
+
+    /// Live App Store price. Purchase stays disabled until this product has loaded.
+    private func storeProduct(for plan: SubscriptionPlan) -> Product? {
+        storeKit.products.first { $0.id == plan.productID }
+    }
+
+    private var plansReady: Bool {
+        storeProduct(for: .monthly) != nil && storeProduct(for: .annual) != nil
+    }
+
+    private func priceString(for plan: SubscriptionPlan) -> String {
+        storeProduct(for: plan)?.displayPrice ?? ""
+    }
+
+    /// Savings vs paying monthly for a year, from the prices StoreKit returned.
+    private var annualSavingsText: String? {
+        guard let monthly = storeProduct(for: .monthly),
+              let annual = storeProduct(for: .annual),
+              monthly.price > 0 else { return nil }
+        let yearlyAtMonthly = monthly.price * 12
+        guard yearlyAtMonthly > annual.price else { return nil }
+        let percent = NSDecimalNumber(decimal: (yearlyAtMonthly - annual.price) / yearlyAtMonthly * 100).intValue
+        guard percent > 0 else { return nil }
+        return "Save \(percent)%"
+    }
+
     private var pricingPlans: some View {
         VStack(spacing: 12) {
             Text("Choose your plan")
                 .font(.system(size: 22, weight: .bold))
                 .foregroundColor(.primary)
-            
+
+            if !plansReady {
+                planUnavailableState
+            }
+
+            if plansReady {
             VStack(spacing: 12) {
                 // Monthly Plan
                 PlanCard(
                     plan: .monthly,
                     isSelected: selectedPlan == .monthly,
-                    price: "$4.99",
+                    price: priceString(for: .monthly),
                     period: "month",
                     savings: nil
                 ) {
@@ -262,21 +314,49 @@ struct MyChannelPlusView: View {
                 PlanCard(
                     plan: .annual,
                     isSelected: selectedPlan == .annual,
-                    price: "$49.99",
+                    price: priceString(for: .annual),
                     period: "year",
-                    savings: "Save 17%"
+                    savings: annualSavingsText
                 ) {
                     selectedPlan = .annual
                 }
             }
             .padding(.top, 20)
+            }
         }
+    }
+
+    private var planUnavailableState: some View {
+        VStack(spacing: 12) {
+            if storeKit.isLoading {
+                ProgressView("Loading plans from the App Store")
+                    .font(.system(size: 15))
+                    .padding(.top, 24)
+            } else {
+                Text("Subscriptions are temporarily unavailable.")
+                    .font(.system(size: 15, weight: .semibold))
+                    .multilineTextAlignment(.center)
+                Text("The App Store did not return MyChannel Plus prices. You can try again in a moment.")
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+                Button("Try Again") {
+                    HapticManager.shared.impact(style: .light)
+                    Task { await storeKit.loadProducts() }
+                }
+                .font(.system(size: 15, weight: .semibold))
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 12)
+        .accessibilityElement(children: .combine)
     }
     
     // MARK: - Subscribe Button
     
     private var subscribeButton: some View {
         VStack(spacing: 12) {
+            if plansReady {
             Button {
                 subscribeToPlan()
             } label: {
@@ -295,16 +375,23 @@ struct MyChannelPlusView: View {
                 .background(Color.black)
                 .cornerRadius(28)
             }
-            .disabled(isPurchasing)
-            
+            .disabled(isPurchasing || storeProduct(for: selectedPlan) == nil)
+            .accessibilityLabel(isPurchasing ? "Processing subscription" : "Start MyChannel Plus free trial")
+            .accessibilityHint("Opens the App Store purchase sheet for the selected plan")
+            }
+
+            if plansReady {
+            // 3.1.2(c): Must show title, length, and price on the purchase screen itself.
             VStack(spacing: 4) {
-                Text("7 days free, then \(selectedPlan.priceText)")
-                    .font(.system(size: 13))
+                Text("MyChannel Plus+ · \(selectedPlan == .monthly ? "Monthly" : "Annual") · \(priceString(for: selectedPlan))/\(selectedPlan == .monthly ? "mo" : "yr")")
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(.secondary)
-                
-                Text("Cancel anytime")
-                    .font(.system(size: 13, weight: .medium))
+                    .contentTransition(.numericText())
+
+                Text("7-day free trial · renews automatically · cancel anytime")
+                    .font(.system(size: 12))
                     .foregroundColor(.secondary)
+            }
             }
         }
     }
@@ -394,35 +481,40 @@ struct MyChannelPlusView: View {
                     .cornerRadius(12)
             }
             
-            Text("By subscribing, you agree to our Terms of Service and acknowledge our Privacy Policy. Free trial available for new subscribers only. Subscription automatically renews unless cancelled at least 24 hours before the end of the current period.")
+            // 3.1.2(c): Disclosure must name the subscription, length, price, and
+            // link to both EULA and Privacy Policy. Price shown dynamically above.
+            Text("Subscription renews automatically unless cancelled at least 24 hours before the end of the current period. Free trial available for new subscribers only — unused trial is forfeited on purchase. Manage or cancel in Settings › Apple Account › Subscriptions.")
                 .font(.system(size: 12))
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 10)
-            
-            HStack(spacing: 20) {
-                Button("Terms of Service") {
-                    if let url = URL(string: "https://mychannel.live/terms") {
-                        UIApplication.shared.open(url)
-                    }
+
+            // 3.1.2(c): Functional links to EULA and Privacy Policy are required.
+            HStack(spacing: 24) {
+                Button("Terms of Use (EULA)") {
+                    showingTerms = true
                 }
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(.primary)
-                
+
                 Button("Privacy Policy") {
-                    if let url = URL(string: "https://mychannel.live/privacy") {
-                        UIApplication.shared.open(url)
-                    }
+                    showingPrivacy = true
                 }
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(.primary)
             }
+            .accessibilityElement(children: .contain)
         }
     }
     
     // MARK: - Actions
     
     private func subscribeToPlan() {
+        guard storeProduct(for: selectedPlan) != nil else {
+            errorMessage = "This plan isn't available from the App Store yet."
+            showingError = true
+            return
+        }
         isPurchasing = true
         
         Task {

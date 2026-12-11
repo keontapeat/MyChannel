@@ -156,7 +156,7 @@ private struct OwnerTaskCard: View {
                 }
                 .tint(CCTheme.textPrimary)
                 .scaleEffect(x: 1, y: 1.1, anchor: .center)
-                Text("Telemetry events processed: \(vm.formatNumber(vm.autopilotStatus.telemetryEvents)) · Reliability \(String(format: "%.0f", vm.autopilotStatus.reliabilityScore))%")
+                Text("People in the app right now: \(vm.formatNumber(vm.autopilotStatus.telemetryEvents)) · Queue health \(String(format: "%.0f", vm.autopilotStatus.reliabilityScore))%")
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundColor(CCTheme.textSecondary)
             }
@@ -427,7 +427,7 @@ private struct OwnerTaskCard: View {
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
                         .foregroundColor(CCTheme.textSecondary)
                     Spacer()
-                    Text(vm.platformHealth >= 80 ? "GOOD" : vm.platformHealth >= 60 ? "FAIR" : "NEEDS ATTENTION")
+                    Text(vm.totalUsers == 0 && vm.videosUploaded == 0 && vm.platformHealth >= 80 ? "NO TRAFFIC" : vm.platformHealth >= 80 ? "GOOD" : vm.platformHealth >= 60 ? "FAIR" : "NEEDS ATTENTION")
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
                         .foregroundColor(vm.platformHealth >= 80 ? CCTheme.good : vm.platformHealth >= 60 ? CCTheme.warning : CCTheme.critical)
                 }
@@ -436,9 +436,7 @@ private struct OwnerTaskCard: View {
                         .font(.system(size: 52, weight: .black, design: .monospaced))
                         .foregroundColor(CCTheme.textPrimary)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Based on: uptime, fraud rate,")
-                        Text("content safety, user growth,")
-                        Text("revenue performance")
+                        Text(vm.healthNote)
                     }
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundColor(CCTheme.textSecondary)

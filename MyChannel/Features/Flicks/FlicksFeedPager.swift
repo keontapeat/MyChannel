@@ -88,6 +88,8 @@ struct FlicksFeedPager<FlickCard: View>: View {
                     onSelect: onProgressRailSelect
                 )
                 .frame(width: 24)
+                .padding(.vertical, 8)
+                .background(Color.black.opacity(0.38), in: Capsule())
                 .padding(.trailing, 4)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                 .allowsHitTesting(showUI)

@@ -280,3 +280,14 @@ extension MCLogger {
         #endif
     }
 }
+
+// MARK: - 🔇 Release-build print suppressor
+// Overrides the global print() so the 3,000+ existing debug print statements
+// produce zero console output in App Store / TestFlight builds.
+// In DEBUG builds they pass through normally so dev console still works.
+#if !DEBUG
+@inline(__always)
+public func print(_ items: Any..., separator: String = " ", terminator: String = "\n") {
+    // no-op in Release
+}
+#endif

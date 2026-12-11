@@ -452,12 +452,12 @@ export function formatPrice(cents: number, currency: string = 'USD'): string {
   }).format(dollars);
 }
 
-// Calculate creator payout (70% of revenue, 30% platform fee)
+// Calculate creator payout (90% of revenue, 10% platform fee)
 export function calculateCreatorPayout(revenue: number): {
   creatorAmount: number;
   platformFee: number;
 } {
-  const platformFee = Math.floor(revenue * 0.3);
+  const platformFee = Math.floor(revenue * 0.1);
   const creatorAmount = revenue - platformFee;
 
   return { creatorAmount, platformFee };

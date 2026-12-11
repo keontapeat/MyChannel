@@ -535,6 +535,7 @@ class AuthenticationManager: ObservableObject {
     
     // MARK: - Sign Out
     func signOut() async throws {
+        await OnlineStatusService.shared.goOffline()
         #if canImport(FirebaseAuth)
         if let userId = Auth.auth().currentUser?.uid {
             await PushTokenRegistrationManager.unregisterStoredToken(for: userId)

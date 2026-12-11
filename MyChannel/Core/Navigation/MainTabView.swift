@@ -123,8 +123,20 @@ struct MainTabView: View {
             .onChange(of: selectedTab) { newTab in
                 handleSelectedTabChange(newTab)
             }
+            .onAppear {
+                refreshOnlineStatus()
+            }
+            .onChange(of: authManager.currentUser?.id) { _ in
+                refreshOnlineStatus()
+            }
+            .onChange(of: authManager.currentUser?.showOnlineStatus) { _ in
+                refreshOnlineStatus()
+            }
             .onChange(of: scenePhase) { newPhase in
                 handleScenePhaseChange(newPhase)
+            }
+            .onChange(of: globalPlayer.pictureInPictureRestoreToken) { _ in
+                openVideoFromPictureInPictureIfNeeded()
             }
     }
 
@@ -211,14 +223,6 @@ struct MainTabView: View {
                         .zIndex(5)
                         .allowsHitTesting(true)
                     
-                    if selectedTab != .flicks && !globalPlayer.showingFullscreen {
-                        VStack(spacing: 0) {
-                            Spacer()
-                            GlobalNowPlayingBar()
-                        }
-                        .zIndex(999)
-                    }
-
                     // 🔥 MINI PLAYER: Custom YouTube-style PiP mini player (ONLY mini player allowed).
                     // FloatingMiniPlayer is free-floating and manages its own zIndex/positioning —
                     // never swap this for VideoMiniPlayerBar (the long rectangular bar variant).
@@ -253,14 +257,7 @@ struct MainTabView: View {
                     .safeAreaInset(edge: .bottom) {
                         // Flicks tab is fullscreen - no inset needed, overlay handles its own bottom clearance
                         if selectedTab != .flicks {
-                            VStack(spacing: 0) {
-                                // Show audio bar when not in fullscreen (PiP doesn't affect layout)
-                                if !globalPlayer.showingFullscreen {
-                                    GlobalNowPlayingBar()
-                                }
-                                // Reserve tab bar space
-                                Color.clear.frame(height: tabBarReservedBottomInset)
-                            }
+                            Color.clear.frame(height: tabBarReservedBottomInset)
                         }
                     }
                 
@@ -428,10 +425,38 @@ struct MainTabView: View {
     }
 
     private func handleScenePhaseChange(_ phase: ScenePhase) {
+        refreshOnlineStatus()
         if phase == .background {
             print("🎬 [MainTabView] Scene moved to background - Global player decides between PiP or audio fallback")
         } else if phase == .active {
             print("🎬 [MainTabView] Scene became active - restoring inline player if needed")
+            openVideoFromPictureInPictureIfNeeded()
+        }
+    }
+
+    private func refreshOnlineStatus() {
+        OnlineStatusService.shared.sync(
+            userId: authManager.currentUser?.id,
+            showOnlineStatus: authManager.currentUser?.showOnlineStatus ?? false,
+            appIsActive: scenePhase != .background
+        )
+    }
+
+    /// The system Picture in Picture expand button asks for the video while the app is still waking up.
+    /// Presenting during that wake-up is dropped, so do it once the scene is actually active.
+    private func openVideoFromPictureInPictureIfNeeded() {
+        guard scenePhase == .active,
+              globalPlayer.pictureInPictureRestoreToken != nil,
+              let video = globalPlayer.currentVideo else { return }
+        globalPlayer.pictureInPictureRestoreToken = nil
+        print("📺 [MainTabView] Opening video from Picture in Picture")
+        if historyVideoToOpen != nil {
+            historyVideoToOpen = nil
+            DispatchQueue.main.async {
+                self.historyVideoToOpen = video
+            }
+        } else {
+            historyVideoToOpen = video
         }
     }
     

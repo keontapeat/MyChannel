@@ -311,6 +311,9 @@ final class TopRankMLService: ObservableObject {
             .map { $0.toUser() }
         let existingIds = Set(users.map(\.id))
         for u in seeded where !existingIds.contains(u.id) {
+            // "_c" rows are display twins of the same creator. Ranking them
+            // produces two cards with the same name.
+            if u.displayName.hasSuffix("_c") || u.id.hasSuffix("_c") { continue }
             let category: RankCategory
             if u.videoCount > 0 && (u.bio?.lowercased().contains("film") == true || u.bio?.lowercased().contains("movie") == true || u.bio?.lowercased().contains("director") == true) {
                 category = .filmmaker
@@ -350,10 +353,9 @@ final class TopRankMLService: ObservableObject {
         // Also merge IG friends as artists — use deterministic stats based on name hash
         let dynamicFriends = OwnerFriendsStore.shared.friends
         let allFriends = OwnerProfile.instagramFriends + dynamicFriends
-        let existingIds2 = Set(users.map(\.id))
         for f in allFriends {
+            if f.name.hasSuffix("_c") { continue }
             let fid = "ig_\(f.name.lowercased().replacingOccurrences(of: " ", with: "_"))"
-            guard !existingIds2.contains(fid) else { continue }
 
             // Pinned rank → force exact position using an artificially high overallScore.
             // Pinned #1 = 999, #2 = 998, #3 = 997, etc. Non-pinned friends get 490 baseline.
@@ -364,26 +366,25 @@ final class TopRankMLService: ObservableObject {
                 forcedScore = 490  // stays visible until a real user earns > 490 via actual engagement
             }
 
-            // Reuse cached metrics if available so rankings don't shuffle, EXCEPT for pinned scores
-            if let cached = cachedUsers.first(where: { $0.id == fid }) {
-                // If it's a pinned user, we must ensure their score matches the current config (in case config changed)
-                if f.pinnedRank != nil {
-                    var updatedCache = cached
-                    updatedCache.overallScore = forcedScore
-                    updatedCache.engagementScore = forcedScore
-                    users.append(updatedCache)
-                } else {
-                    users.append(cached)
-                }
+            let friendCategory = Self.rankCategory(for: f)
+
+            // Seeded ig_* users already occupy this id. Apply the friend's
+            // category and pin score onto that row instead of dropping them.
+            if let index = users.firstIndex(where: { $0.id == fid }) {
+                users[index].category = friendCategory
+                users[index].overallScore = forcedScore
+                users[index].engagementScore = forcedScore
                 continue
             }
 
-            // Resolve category from FriendArtist.category field
-            let friendCategory: RankCategory
-            switch f.category.lowercased() {
-            case "filmmaker", "film", "director": friendCategory = .filmmaker
-            case "channel": friendCategory = .channel
-            default: friendCategory = .artist
+            // Reuse cached metrics if available so rankings don't shuffle, EXCEPT for pinned scores
+            if let cached = cachedUsers.first(where: { $0.id == fid }) {
+                var updatedCache = cached
+                updatedCache.category = friendCategory
+                updatedCache.overallScore = forcedScore
+                updatedCache.engagementScore = forcedScore
+                users.append(updatedCache)
+                continue
             }
 
             // Deterministic seed from user id so values are stable across refreshes
@@ -418,6 +419,14 @@ final class TopRankMLService: ObservableObject {
         }
 
         return users
+    }
+
+    private static func rankCategory(for friend: FriendArtist) -> RankCategory {
+        switch friend.category.lowercased() {
+        case "filmmaker", "film", "director": return .filmmaker
+        case "channel": return .channel
+        default: return .artist
+        }
     }
 
     private func resolveCategory(from data: [String: Any]) -> RankCategory {
@@ -553,10 +562,13 @@ final class TopRankMLService: ObservableObject {
     // MARK: - 3. Apply rankings with position swap detection
 
     private func applyRankings(_ scored: [TopRankedUser]) {
+        let rankedInput = scored.filter { user in
+            !user.name.hasSuffix("_c") && !user.id.hasSuffix("_c")
+        }
         // Partition by category
-        var artists = scored.filter { $0.category == .artist }
-        var filmmakers = scored.filter { $0.category == .filmmaker }
-        var channels = scored.filter { $0.category == .channel }
+        var artists = rankedInput.filter { $0.category == .artist }
+        var filmmakers = rankedInput.filter { $0.category == .filmmaker }
+        var channels = rankedInput.filter { $0.category == .channel }
 
         // Sort each by overallScore descending
         artists.sort { $0.overallScore > $1.overallScore }

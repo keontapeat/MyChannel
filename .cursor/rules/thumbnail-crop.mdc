@@ -1,37 +1,47 @@
 ---
-description: Video thumbnails must crop inside a fixed frame and never expand the card
+description: Every video thumbnail overscans so a light image never shows a black edge strip
 globs: "**/*.swift"
 alwaysApply: false
 ---
 
 # Thumbnail crop
 
-A video thumbnail is a fixed slot. The image is cropped to fit that slot. The card never grows to the photo.
+A video thumbnail is a fixed slot. Crop the image into that slot. A thin black or near-black bar on a light thumbnail must never show. Home, profile, studio, search, history, and movies use the same crop. Fixing Home does not fix the profile list.
 
-## Required order
+## Required
 
-1. Image is `.resizable().scaledToFill()`.
-2. The container calls `thumbnailCrop(width:height:cornerRadius:)` from `View+Extensions.swift`.
-3. Duration badges and progress bars are overlays after the crop.
+1. The image is `.resizable().scaledToFill()`.
+2. When the slot size is known, call `thumbnailCrop(width:height:cornerRadius:)`.
+3. When the parent already sets the size (profile list rows, pinned cards, table thumbs), call `thumbnailOverscan()` inside that slot.
+4. Duration badges and progress bars are overlays after the crop.
+
+Both helpers are in `View+Extensions.swift`. They draw the image a few points past the slot, then clip. `.clipShape` or `.clipped()` alone leaves the encoder bar on the edge. A small profile thumb shows a bar that a large Home card already hid.
 
 ```swift
 image
     .resizable()
     .scaledToFill()
 .thumbnailCrop(width: width, height: height, cornerRadius: 12)
+
+// Parent already framed the slot (profile list is 120×68):
+image
+    .resizable()
+    .scaledToFill()
+.thumbnailOverscan()
 ```
 
-`thumbnailCrop` sets the frame, then `.clipped()`, then the rounded mask. All three are required. `.clipShape` alone does not stop a portrait photo from expanding a horizontal row.
+`ImageCache.store` runs `UIImage.trimmingDarkEdgeBars()` and drops a thin dark edge only when the pixels just inside are light. Keep that trim. The view still overscans. A dark frame stays intact.
 
 ## Never
 
-- `.scaledToFill()` on a video thumbnail without a fixed width and height on the same container.
-- `.frame(height:)` with no width on a thumbnail in a horizontal scroll.
-- `.drawingGroup()` on a thumbnail. It rasterizes the unclipped image and the card grows.
+- `.scaledToFill()` on a thumbnail with only `.clipShape` or `.clipped()`.
+- `.frame(height:)` and no width on a thumbnail in a horizontal row.
 - `.scaledToFit()` for a feed thumbnail. Empty bars mean the crop failed.
+- `.drawingGroup()` on the thumbnail itself.
+- A new thumbnail surface that skips the crop because another screen already looks right.
 
-16:9 cards use height = width * 9 / 16. Poster cards (movies) may use a taller fixed frame, still with `thumbnailCrop`.
+16:9 height is width × 9 / 16. Movie posters may use a taller fixed frame, still cropped.
 
 ## Title slot
 
-Horizontal video rows align to the top. Every title under a thumbnail uses `videoTitleSlot(width:)`, which reserves two lines. A one-line title must not make that card shorter, or the row centers the cards and the thumbnail rises.
+Horizontal video rows align to the top. Every title under a thumbnail uses `videoTitleSlot(width:)`, which reserves two lines. A one-line title must not make that card shorter.

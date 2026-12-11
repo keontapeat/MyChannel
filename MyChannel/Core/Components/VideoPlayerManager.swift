@@ -180,6 +180,16 @@ class VideoPlayerManager: ObservableObject {
         Task {
             await setupPlayerWithDRM(video: video)
         }
+        // Watchdog: if the player is still in a loading state after 30 seconds,
+        // surface an error instead of spinning forever (Guideline 2.1(a)).
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 30_000_000_000)
+            guard isLoading else { return }
+            print("⏱️ [VideoPlayerManager] Loading timed out after 30s — showing error")
+            isLoading = false
+            hasError = true
+            errorMessage = "Unable to load video. Please check your connection and try again."
+        }
     }
     
     private func setupPlayerWithDRM(video: Video) async {
@@ -264,31 +274,14 @@ class VideoPlayerManager: ObservableObject {
                 asset = preloadedAsset
                 print("⚡ [VideoPlayer] Using PRE-LOADED asset (instant!)")
             } else {
+                // Precise duration forces a full metadata pass before the first frame.
                 asset = AVURLAsset(url: url, options: [
-                    AVURLAssetPreferPreciseDurationAndTimingKey: true
+                    AVURLAssetPreferPreciseDurationAndTimingKey: false
                 ])
-                asset.resourceLoader.preloadsEligibleContentKeys = true
             }
-            var usingHLS = false
-            
-            // Check if HLS manifest is available (.m3u8)
-            if AppConfig.Features.enableHLSManifests {
-                let hlsURLString = video.videoURL.replacingOccurrences(of: ".mp4", with: "/index.m3u8")
-                if let hlsURL = URL(string: hlsURLString), hlsURLString != video.videoURL {
-                    // Try HLS first — AVPlayer natively supports it with ABR
-                    if let preloadedAsset = PlayerPoolManager.shared.getPreloadedAsset(for: hlsURLString) {
-                        asset = preloadedAsset
-                        usingHLS = true
-                        print("⚡ [VideoPlayer] Using PRE-LOADED HLS asset (instant ABR!)")
-                    } else {
-                        asset = AVURLAsset(url: hlsURL, options: [
-                            AVURLAssetPreferPreciseDurationAndTimingKey: true
-                        ])
-                        asset.resourceLoader.preloadsEligibleContentKeys = true
-                        usingHLS = true
-                        print("📺 [VideoPlayer] Using HLS manifest for ABR streaming")
-                    }
-                }
+            let usingHLS = url.pathExtension.lowercased() == "m3u8" || url.absoluteString.contains(".m3u8")
+            if usingHLS {
+                print("📺 [VideoPlayer] Using HLS manifest for ABR streaming")
             }
             
             // Create player item with THERMONUCLEAR buffer settings
@@ -297,21 +290,14 @@ class VideoPlayerManager: ObservableObject {
             // 🔥 Phase 109: Apply MetalVideoCompositor cinematic filters
             // Requires AVMutableVideoComposition: playerItem.customVideoCompositorClass = MetalVideoCompositor.self
             
-            // 🔥 THERMONUCLEAR: Aggressive buffer settings for fastest start
+            // Short first buffer so the picture starts, then the player fills ahead.
             let networkQuality = NetworkOptimizer.shared.connectionQuality
             switch networkQuality {
-            case .excellent:
-                // Wi-Fi: Large buffer, instant quality ramp-up
-                playerItem.preferredForwardBufferDuration = 15.0  // 🔥 INCREASED: 15s
-                playerItem.preferredPeakBitRate = 0  // Full quality immediately
-            case .good:
-                // Good cellular: Medium buffer
-                playerItem.preferredForwardBufferDuration = 8.0  // 🔥 INCREASED: 8s
-                playerItem.preferredPeakBitRate = 8_000_000  // 8 Mbps cap
+            case .excellent, .good:
+                playerItem.preferredForwardBufferDuration = 2.0
             case .poor:
-                // Poor network: Fast start, lower quality
-                playerItem.preferredForwardBufferDuration = 3.0  // 🔥 INCREASED: 3s
-                playerItem.preferredPeakBitRate = 2_000_000  // 2 Mbps cap
+                playerItem.preferredForwardBufferDuration = 1.0
+                playerItem.preferredPeakBitRate = 2_000_000
             }
             
             // 🔥 PERF: Get player from pool (instant!)
@@ -336,7 +322,7 @@ class VideoPlayerManager: ObservableObject {
     
     private func setupPlayerCommon(player: AVPlayer) {
         // Configure player settings
-        player.automaticallyWaitsToMinimizeStalling = true
+        player.automaticallyWaitsToMinimizeStalling = false
         player.currentItem?.preferredForwardBufferDuration = 1
         player.currentItem?.canUseNetworkResourcesForLiveStreamingWhilePaused = true
         

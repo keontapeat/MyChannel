@@ -82,16 +82,11 @@ struct ArtistPageView: View {
         .sheet(isPresented: $showUploadSheet) {
             MusicUploadSheet()
         }
-        .navigationDestination(isPresented: $showEarnings) {
-            // 🔥 FIX 3.1.1: Gate Stripe Connect earnings behind feature flag
-            if AppConfig.Features.enableCreatorMonetization {
-                ArtistEarningsView(artistId: artist.id, artistName: artist.name)
-            } else {
-                Text("Artist Earnings coming soon!")
-                    .font(.title3.bold())
-                    .foregroundColor(.secondary)
-                    .padding()
-            }
+        .navigationDestination(isPresented: Binding(
+            get: { AppConfig.Features.enableCreatorMonetization && showEarnings },
+            set: { showEarnings = $0 }
+        )) {
+            ArtistEarningsView(artistId: artist.id, artistName: artist.name)
         }
     }
     
@@ -305,6 +300,7 @@ struct ArtistPageView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
 
+            if AppConfig.Features.enableCreatorMonetization {
             Button {
                 HapticManager.shared.impact(style: .light)
                 showEarnings = true
@@ -325,6 +321,7 @@ struct ArtistPageView: View {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .stroke(AppTheme.Colors.primary.opacity(0.4), lineWidth: 1)
                 )
+            }
             }
         }
         .padding(.horizontal, 20)
@@ -483,20 +480,6 @@ struct ArtistPageView: View {
                 .background(AppTheme.Colors.divider)
             
             statItem(value: "\(artist.monthlyListeners.formatted())", label: "Monthly Listeners")
-            
-            Divider()
-                .frame(height: 30)
-                .background(AppTheme.Colors.divider)
-            
-            VStack(spacing: 4) {
-                Text("Subscribe")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(AppTheme.Colors.primary)
-                Text("$4.99/mo")
-                    .font(.system(size: 12))
-                    .foregroundColor(AppTheme.Colors.textSecondary)
-            }
-            .frame(maxWidth: .infinity)
         }
         .padding(.vertical, 16)
         .background(AppTheme.Colors.cardBackground)
@@ -647,23 +630,20 @@ struct ArtistPageView: View {
         )
     }
     
+    @ViewBuilder
     private var aboutSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("About")
-                .font(.system(size: 20, weight: .bold))
-                .foregroundColor(AppTheme.Colors.textPrimary)
-            
-            if let bio = artist.bio {
+        if let bio = artist.bio, !bio.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("About")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundColor(AppTheme.Colors.textPrimary)
+
                 Text(bio)
                     .font(.system(size: 14, weight: .regular))
                     .foregroundColor(AppTheme.Colors.textSecondary)
-            } else {
-                Text("Artist bio coming soon.")
-                    .font(.system(size: 14, weight: .regular))
-                    .foregroundColor(AppTheme.Colors.textSecondary)
             }
+            .padding(.horizontal, 20)
         }
-        .padding(.horizontal, 20)
     }
 }
 

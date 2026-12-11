@@ -409,6 +409,7 @@ struct VideoSearchCard: View {
                     .cornerRadius(3)
                     .padding(4)
             }
+            .youtubeDownloadBadge(videoId: videoResult.video.id)
             
             VStack(alignment: .leading, spacing: 4) {
                 Text(videoResult.video.title)
@@ -445,6 +446,7 @@ struct VideoSearchCard: View {
         .onLongPressGesture(minimumDuration: 0.1, pressing: { pressing in
             isPressed = pressing
         }) { }
+        .youtubeDownloadMenu(for: videoResult.video)
         .accessibilityLabel("Video: \(videoResult.video.title) by \(videoResult.video.creator.displayName)")
         .accessibilityHint("Double tap to play")
     }

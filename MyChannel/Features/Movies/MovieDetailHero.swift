@@ -66,7 +66,9 @@ struct MovieDetailHero: View {
                 autoplay: true,
                 startTime: 0,
                 muted: previewMuted,
-                showControls: false
+                showControls: false,
+                loopsVideo: true,
+                preferDirectEmbed: true
             )
             .frame(width: geometry.size.width, height: headerHeight + max(0, scrollOffset))
             .offset(y: -scrollOffset * 0.5)
@@ -177,6 +179,13 @@ struct MovieDetailHero: View {
                         .font(.system(size: 13, weight: .medium))
                         .foregroundColor(.white.opacity(0.75))
                         .lineLimit(1)
+                }
+
+                if movie.id.hasPrefix("ia-pd-") {
+                    Text("Full film · public domain")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.9))
+                        .accessibilityLabel("Full public domain film")
                 }
 
                 metaRow

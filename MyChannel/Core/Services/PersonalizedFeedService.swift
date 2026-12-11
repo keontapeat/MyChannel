@@ -184,7 +184,10 @@ final class PersonalizedFeedService: ObservableObject {
         // Fill remaining slots with seed catalog content if needed
         let remainingSlots = max(0, limit - videos.count)
         if remainingSlots > 0 {
-            videos.append(contentsOf: SeedCatalogService.shared.seedVideos.shuffled().prefix(remainingSlots))
+            let filler: [Video] = AppConfig.Features.enableMockData && AppConfig.Features.enableThirdPartyCatalog
+                ? SeedCatalogService.shared.seedVideos
+                : SeedCatalogService.shared.freeCatalogVideos
+            videos.append(contentsOf: filler.shuffled().prefix(remainingSlots))
         }
 
         // 🔥 SAFETY FILTER: Block legacy/test content from the feed.
@@ -209,6 +212,12 @@ final class PersonalizedFeedService: ObservableObject {
             if hasBlockedTitle {
                 print("🚫 [PersonalizedFeedService] Filtering out legacy test title: '\(video.title)'")
                 return false
+            }
+            if !AppConfig.Features.enableThirdPartyCatalog {
+                let url = video.videoURL.lowercased()
+                if video.contentSource == .youtube || url.contains("youtube.com") || url.contains("youtu.be") || url.contains("example.com") {
+                    return false
+                }
             }
             return true
         }

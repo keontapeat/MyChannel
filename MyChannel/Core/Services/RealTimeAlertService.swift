@@ -37,12 +37,13 @@ class RealTimeAlertService: ObservableObject {
     private var timer: Timer?
     
     private init() {
-        requestNotificationPermission()
+        // Guideline 4.5.4: Do NOT request authorization here.
+        // Permission is requested through PushNotificationService after sign-in.
         startMonitoring()
     }
     
     func requestNotificationPermission() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in }
+        // No-op: permission is managed centrally by PushNotificationService.
     }
     
     func startMonitoring() {

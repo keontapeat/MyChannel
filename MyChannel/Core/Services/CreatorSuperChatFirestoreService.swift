@@ -91,7 +91,7 @@ final class CreatorSuperChatFirestoreService: ObservableObject {
             return SuperChatEntry(
                 id: doc.documentID,
                 senderName: d["senderName"] as? String ?? "Supporter",
-                amount: (d["amount"] as? Double) ?? (d["amount"] as? Int).map(Double.init) ?? 0,
+                amount: Self.creatorAmount(from: d),
                 message: d["message"] as? String ?? "",
                 date: (d["createdAt"] as? Timestamp)?.dateValue() ?? Date()
             )
@@ -101,9 +101,50 @@ final class CreatorSuperChatFirestoreService: ObservableObject {
         #endif
     }
 
-    /// Lifetime total received from Super Thanks (creator's gross).
+    /// Lifetime total the creator keeps from Super Thanks, not the sticker price.
     func totalReceived(for creatorId: String) async -> Double {
         let entries = (try? await recentSuperChats(for: creatorId, limit: 500)) ?? []
         return entries.reduce(0) { $0 + $1.amount }
+    }
+
+    /// Writes a live Super Chat with the same cent split as Super Thanks.
+    func recordPurchase(creatorId: String, senderName: String, grossCents: Int, message: String, source: CreatorRevenueSource = .superChat) async {
+        #if canImport(FirebaseFirestore)
+        guard !creatorId.isEmpty, grossCents > 0 else { return }
+        let appleCents = MoneyMath.platformFeeCents(grossCents: grossCents, feePercent: MoneyMath.appleFeePercent)
+        let creatorCents = MoneyMath.creatorShareAfterAppleCents(grossCents: grossCents)
+        let data: [String: Any] = [
+            "creatorId": creatorId,
+            "senderName": senderName,
+            "amount": MoneyMath.dollars(fromCents: grossCents),
+            "amountCents": grossCents,
+            "appleFeeCents": appleCents,
+            "creatorShareCents": creatorCents,
+            "platformFeeCents": max(0, grossCents - appleCents - creatorCents),
+            "message": message.isEmpty ? "Thanks for the stream!" : message,
+            "source": "super-chat",
+            "createdAt": FieldValue.serverTimestamp()
+        ]
+        try? await db.collection("super-thanks").addDocument(data: data)
+        try? await CreatorPayoutService.shared.recordSettlement(
+            creatorId: creatorId,
+            videoId: nil,
+            source: source,
+            grossCents: grossCents,
+            detail: message
+        )
+        #endif
+    }
+
+    private static func creatorAmount(from data: [String: Any]) -> Double {
+        if let cents = data["creatorShareCents"] as? Int {
+            return MoneyMath.dollars(fromCents: cents)
+        }
+        if let cents = data["creatorShareCents"] as? Double {
+            return MoneyMath.dollars(fromCents: Int(cents.rounded()))
+        }
+        let gross = (data["amount"] as? Double) ?? (data["amount"] as? Int).map(Double.init) ?? 0
+        let grossCents = MoneyMath.cents(fromDollars: gross)
+        return MoneyMath.dollars(fromCents: MoneyMath.creatorShareAfterAppleCents(grossCents: grossCents))
     }
 }

@@ -21,6 +21,7 @@ struct PlaylistDetailView: View {
     @State private var isLoading = false
     @State private var pickingThumb = false
     @State private var selectedImage: UIImage? = nil
+    @State private var showingPlusForDownloads = false
     #if canImport(FirebaseStorage)
     @State private var uploadTask: StorageUploadTask? = nil
     #endif
@@ -67,6 +68,9 @@ struct PlaylistDetailView: View {
         }
         .sheet(isPresented: $showingEditSheet) {
             EditPlaylistView(playlist: playlist)
+        }
+        .sheet(isPresented: $showingPlusForDownloads) {
+            MyChannelPlusView()
         }
         .photosPicker(isPresented: $pickingThumb, selection: .constant(nil), matching: .images, photoLibrary: .shared())
         .onChange(of: pickingThumb) { _ in }
@@ -349,12 +353,18 @@ struct PlaylistDetailView: View {
     }
     
     private func downloadPlaylist() {
-        // Queue each video for offline download via the canonical OfflineDownloadService.
+        guard OfflineDownloadService.shared.hasOfflineDownloadEntitlement else {
+            showingPlusForDownloads = true
+            HapticManager.shared.impact(style: .light)
+            return
+        }
+        HapticManager.shared.impact(style: .medium)
         Task { @MainActor in
-            for video in playlistVideos {
-                guard !OfflineDownloadService.shared.hasDownload(videoId: video.id) else { continue }
-                _ = try? await OfflineDownloadService.shared.downloadVideo(video)
-            }
+            await OfflineDownloadService.shared.downloadPlaylistPack(
+                videos: playlistVideos,
+                playlistId: playlist.id,
+                playlistTitle: playlist.title
+            )
         }
     }
     
@@ -402,6 +412,7 @@ struct PlaylistVideoRow: View {
                     }
                     .frame(width: 80, height: 45)
                     .cornerRadius(6)
+                    .youtubeDownloadBadge(videoId: video.id)
                     
                     Image(systemName: "play.circle.fill")
                         .font(.title2)
@@ -433,6 +444,8 @@ struct PlaylistVideoRow: View {
             }
             
             Spacer()
+
+            YouTubeDownloadButton(video: video)
             
             // Actions
             Button(action: { showingActionSheet = true }) {
@@ -443,8 +456,12 @@ struct PlaylistVideoRow: View {
             .buttonStyle(.plain)
         }
         .padding(.vertical, 8)
+        .youtubeDownloadMenu(for: video)
         .confirmationDialog("Video Options", isPresented: $showingActionSheet) {
             Button("Play", action: onPlay)
+            Button("Download") {
+                Task { _ = try? await OfflineDownloadService.shared.downloadVideoResolvingURL(video) }
+            }
             Button("Play Next") {
                 let mgr = GlobalVideoPlayerManager.shared
                 // Insert directly after current position

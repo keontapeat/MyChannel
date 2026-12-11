@@ -53,6 +53,7 @@ extension ComprehensiveCreatorStudioView {
                 HapticManager.shared.impact(style: .light)
             }
             
+            if AppConfig.Features.enableCreatorMonetization {
             // Earnings
             StudioQuickTab(
                 icon: "dollarsign.circle",
@@ -65,10 +66,25 @@ extension ComprehensiveCreatorStudioView {
                 }
                 HapticManager.shared.impact(style: .light)
             }
+            } else {
+            StudioQuickTab(
+                icon: "gearshape",
+                filledIcon: "gearshape.fill",
+                title: "Settings",
+                isSelected: selectedTab == .settings
+            ) {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                    selectedTab = .settings
+                }
+                HapticManager.shared.impact(style: .light)
+            }
+            }
             
             // More (Menu)
             Menu {
-                ForEach([StudioTab.customization, .community, .premieres, .live, .flicks, .playlists, .copyright, .monetization, .settings], id: \.self) { tab in
+                ForEach(visibleStudioTabs.filter { tab in
+                    ![StudioTab.dashboard, .analytics, .content, .earnings, .settings].contains(tab)
+                }, id: \.self) { tab in
                     Button(action: { 
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
                             selectedTab = tab

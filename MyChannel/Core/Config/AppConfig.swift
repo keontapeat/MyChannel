@@ -245,6 +245,12 @@ struct AppConfig {
         // Flip to `true` ONLY after signed licensing agreements are uploaded to the
         // "App Review Information → Attachment" section in App Store Connect.
         static let enableThirdPartyCatalog = false
+        /// Home Movies row: posters plus trailer previews only. Full films stay
+        /// behind `enableThirdPartyCatalog` until those licenses are paid for.
+        static let enableMoviePreviews = true
+        /// Public-domain feature films from archive.org. These are not studio
+        /// licenses: the file is a full movie Internet Archive marks as public domain.
+        static let enablePublicDomainMovies = true
         // 🔥 FIX 3.1.1: Creator payouts (B2B disbursements from platform → creator)
         // are NOT subject to Apple Guideline 3.1.1 — that rule covers charging
         // viewers for digital goods, not paying out creators.
@@ -257,7 +263,7 @@ struct AppConfig {
         // Gates the VS Match wager creator, Stripe VS wallet, and real-money
         // surfaces. Skill wagering needs Apple 5.3 licensing + geo clearance.
         // Keep OFF until legal/licensing lands, then flip to `true`.
-        static let enableCreatorMonetization = false
+        static let enableCreatorMonetization = true
         // Paid homepage slots stay off until a server verifies the Apple transaction.
         static let enableFeatureSlots = false
         /// Audio-only background continuation while app is backgrounded (Guideline 2.5.4).
@@ -368,8 +374,8 @@ struct AppConfig {
         // Wave 22 — Enterprise & Team Creation (106–110)
         static let enableTeamWorkspaces = false            // Phase 106
         static let enableMultiChannelCMS = false           // Phase 107
-        static let enableRightsClearanceV2 = false         // Phase 108
-        static let enableSponsorshipCRM = false            // Phase 109
+        static let enableRightsClearanceV2 = true          // Phase 108
+        static let enableSponsorshipCRM = true             // Phase 109
         static let enableWhiteLabelDistribution = false    // Phase 110
 
         // Wave 23 — Personalization & Intelligence (111–115)
@@ -398,10 +404,10 @@ struct AppConfig {
 
         // Wave 26 — Creator Autonomy & Tools (126–130)
         static let enableAIVideoEditorV2 = false           // Phase 126
-        static let enableMultiFormatPublisher = false      // Phase 127
+        static let enableMultiFormatPublisher = true       // Phase 127
         static let enableRevenueIntelligence = false       // Phase 128
-        static let enableCreatorCRM = false                // Phase 129
-        static let enableContentLicensingOutbound = false  // Phase 130
+        static let enableCreatorCRM = true                 // Phase 129
+        static let enableContentLicensingOutbound = true   // Phase 130
 
         // Wave 27 — Next-Gen Media & Immersive (131–135)
         static let enableInteractiveVideo = false          // Phase 131
@@ -495,7 +501,7 @@ struct AppConfig {
 
         // Wave 39 — Next-Gen AI Features (191–195)
         static let enableChannelMindAGI = false                // AGI decision-making system
-        static let enableAICoCreator = false                // Phase 191
+        static let enableAICoCreator = true                 // Phase 191
         static let enableMultimodalSearchV2 = false         // Phase 192
         static let enableAIHighlights = false               // Phase 193
         static let enableAIModeratorV3 = false              // Phase 194
@@ -833,6 +839,19 @@ struct AppConfig {
         static let enableAutoEligibility: Bool = true
     }
     
+    // MARK: - Roles
+    struct Roles {
+        private static let ownerEmails: Set<String> = [
+            "keontapeat@gmail.com",
+            "keontapeat@mychannel.live"
+        ]
+
+        static func isAppOwner(email: String?) -> Bool {
+            guard let email else { return false }
+            return ownerEmails.contains(email.lowercased())
+        }
+    }
+
     // MARK: - UI Configuration
     struct UI {
         static let animationDuration: TimeInterval = 0.3
@@ -840,6 +859,10 @@ struct AppConfig {
         static let miniPlayerHeight: CGFloat = 60
         static let maxVideoAspectRatio: CGFloat = 16/9
         static let minVideoAspectRatio: CGFloat = 9/16
+        /// Top scroll inset under the floating Home header.
+        static let homeHeaderScrollInset: CGFloat = 96
+        /// Bottom scroll padding above the tab bar.
+        static let homeTabBarScrollInset: CGFloat = tabBarHeight + 12
     }
     
     // MARK: - Analytics

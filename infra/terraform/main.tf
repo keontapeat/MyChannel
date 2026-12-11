@@ -219,11 +219,12 @@ resource "google_cloud_run_service" "events" {
 resource "local_file" "apigw_openapi" {
   filename = "${path.module}/apigateway_openapi.yaml"
   content = templatefile("${path.module}/openapi.tmpl.yaml", {
-    backend_url   = data.google_cloud_run_service.ai.status[0].url,
-    upload_url    = google_cloud_run_service.upload.status[0].url,
-    content_url   = google_cloud_run_service.content.status[0].url,
-    events_url    = google_cloud_run_service.events.status[0].url,
-    transcode_url = google_cloud_run_service.transcode.status[0].url
+    backend_url      = data.google_cloud_run_service.ai.status[0].url,
+    upload_url       = google_cloud_run_service.upload.status[0].url,
+    content_url      = google_cloud_run_service.content.status[0].url,
+    events_url       = google_cloud_run_service.events.status[0].url,
+    transcode_url    = google_cloud_run_service.transcode.status[0].url,
+    live_control_url = google_cloud_run_service.live_control.status[0].url
   })
 }
 
@@ -245,11 +246,12 @@ resource "google_api_gateway_api_config" "api_config" {
       # Provide both a stable path and inline base64 contents
       path = "${path.module}/openapi.tmpl.yaml"
       contents = base64encode(templatefile("${path.module}/openapi.tmpl.yaml", {
-        backend_url   = data.google_cloud_run_service.ai.status[0].url,
-        upload_url    = google_cloud_run_service.upload.status[0].url,
-        content_url   = google_cloud_run_service.content.status[0].url,
-        events_url    = google_cloud_run_service.events.status[0].url,
-        transcode_url = google_cloud_run_service.transcode.status[0].url
+        backend_url      = data.google_cloud_run_service.ai.status[0].url,
+        upload_url       = google_cloud_run_service.upload.status[0].url,
+        content_url      = google_cloud_run_service.content.status[0].url,
+        events_url       = google_cloud_run_service.events.status[0].url,
+        transcode_url    = google_cloud_run_service.transcode.status[0].url,
+        live_control_url = google_cloud_run_service.live_control.status[0].url
       }))
     }
   }

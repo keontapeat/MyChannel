@@ -41,7 +41,7 @@ struct GiftTransaction: Identifiable, Codable {
     let recipient: String
     let sentAt: Date
     let message: String?
-    let creatorEarnings: Double // 70% of gift value
+    let creatorEarnings: Double // 90% of gift value
 }
 
 struct TopGifter: Identifiable, Codable {

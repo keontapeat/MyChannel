@@ -19,16 +19,7 @@ struct DeepRevenueChartsView: View {
     @State private var selectedRange = "Last 28 Days"
     let ranges = ["Last 7 Days", "Last 28 Days", "Last 90 Days", "Year to Date"]
     
-    // Sample Data
-    let data: [RevenueDataPoint] = [
-        RevenueDataPoint(date: Calendar.current.date(byAdding: .day, value: -6, to: Date())!, amount: 120, source: "Ads"),
-        RevenueDataPoint(date: Calendar.current.date(byAdding: .day, value: -5, to: Date())!, amount: 150, source: "Ads"),
-        RevenueDataPoint(date: Calendar.current.date(byAdding: .day, value: -4, to: Date())!, amount: 200, source: "Sponsorships"),
-        RevenueDataPoint(date: Calendar.current.date(byAdding: .day, value: -3, to: Date())!, amount: 180, source: "Ads"),
-        RevenueDataPoint(date: Calendar.current.date(byAdding: .day, value: -2, to: Date())!, amount: 220, source: "Super Chat"),
-        RevenueDataPoint(date: Calendar.current.date(byAdding: .day, value: -1, to: Date())!, amount: 300, source: "Memberships"),
-        RevenueDataPoint(date: Date(), amount: 250, source: "Ads")
-    ]
+    let data: [RevenueDataPoint] = []
     
     var body: some View {
         NavigationStack {
@@ -46,59 +37,36 @@ struct DeepRevenueChartsView: View {
                         Text("Estimated Revenue")
                             .font(.subheadline)
                             .foregroundColor(.secondary)
-                        Text("$1,420.00")
+                        Text(data.isEmpty ? "—" : data.reduce(0) { $0 + $1.amount }.formatted(.currency(code: "USD")))
                             .font(.system(size: 36, weight: .bold))
-                        
-                        Text("+15% from previous period")
+                        Text("Revenue by source appears after payouts are recorded.")
                             .font(.caption)
-                            .foregroundColor(.green)
+                            .foregroundColor(.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal)
                     
-                    Chart(data) { point in
-                        BarMark(
-                            x: .value("Date", point.date, unit: .day),
-                            y: .value("Revenue", point.amount)
-                        )
-                        .foregroundStyle(by: .value("Source", point.source))
-                    }
-                    .frame(height: 300)
-                    .padding()
-                    .background(Color(.systemBackground))
-                    .cornerRadius(12)
-                    .shadow(radius: 2)
-                    .padding(.horizontal)
-                    
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text("Revenue Sources")
-                            .font(.headline)
-                        
-                        HStack {
-                            Text("Ads")
-                            Spacer()
-                            Text("$700.00")
-                        }
-                        HStack {
-                            Text("Sponsorships")
-                            Spacer()
-                            Text("$200.00")
-                        }
-                        HStack {
-                            Text("Memberships")
-                            Spacer()
-                            Text("$300.00")
-                        }
-                        HStack {
-                            Text("Super Chat")
-                            Spacer()
-                            Text("$220.00")
+                    Group {
+                        if data.isEmpty {
+                            Text("No revenue in this range.")
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                                .frame(maxWidth: .infinity, minHeight: 160)
+                        } else {
+                            Chart(data) { point in
+                                BarMark(
+                                    x: .value("Date", point.date, unit: .day),
+                                    y: .value("Revenue", point.amount)
+                                )
+                                .foregroundStyle(by: .value("Source", point.source))
+                            }
+                            .frame(height: 300)
+                            .padding()
                         }
                     }
                     .padding()
                     .background(Color(.systemBackground))
-                    .cornerRadius(12)
-                    .shadow(radius: 2)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
                     .padding(.horizontal)
                 }
                 .padding(.vertical)

@@ -111,10 +111,18 @@ class CreatorEconomyService: ObservableObject {
             "id": payoutId,
             "creatorId": creatorId,
             "amount": amount,
+            "amountCents": MoneyMath.cents(fromDollars: amount),
             "currency": "USD",
             "status": "processing",
             "stripeTransferId": response.stripeTransferId ?? "",
             "requestedAt": FieldValue.serverTimestamp()
+        ])
+        try? await Firestore.firestore().collection("creator_payouts").document(payoutId).setData([
+            "creatorId": creatorId,
+            "amount": amount,
+            "amountCents": MoneyMath.cents(fromDollars: amount),
+            "status": "processing",
+            "payoutDate": FieldValue.serverTimestamp()
         ])
         #endif
 

@@ -12,6 +12,8 @@ struct ProfileHeaderView: View {
 
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var authManager: AuthenticationManager
+    @StateObject private var presence = OnlinePresenceMonitor()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let headerHeight: CGFloat = 410
     private let baseAvatarSize: CGFloat = 80
@@ -137,6 +139,16 @@ struct ProfileHeaderView: View {
 
                 ProfileAvatarView(urlString: user.profileImageURL, size: currentAvatarSize)
                     .overlay(Circle().stroke(.white, lineWidth: 4))
+                    .overlay(alignment: .bottomTrailing) {
+                        if presence.isOnline {
+                            Circle()
+                                .fill(AppTheme.Colors.success)
+                                .frame(width: max(14, currentAvatarSize * 0.22), height: max(14, currentAvatarSize * 0.22))
+                                .overlay(Circle().stroke(.white, lineWidth: 2))
+                                .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+                                .accessibilityLabel("Online")
+                        }
+                    }
                     .shadow(color: .black.opacity(0.5), radius: 14, x: 0, y: 6)
                     .transition(.scale.combined(with: .opacity))
 
@@ -232,11 +244,17 @@ struct ProfileHeaderView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: headerHeight, alignment: .bottom)
             .frame(maxWidth: .infinity) // ensure perfect centering
-            .animation(.spring(response: 0.35, dampingFraction: 0.9), value: collapseProgress)
+            .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.35, dampingFraction: 0.9), value: collapseProgress)
+            .onAppear { presence.watch(userId: user.id) }
+            .onChange(of: user.id) { newId in
+                presence.watch(userId: newId)
+            }
+            .onDisappear { presence.stop() }
 
             // Compact sticky bar fades in while scrolling
             CollapsedProfileBar(
                 user: user,
+                isOnline: presence.isOnline,
                 isCurrentUser: isCurrentUserProfile,
                 isFollowing: $isFollowing,
                 onEdit: {
@@ -367,6 +385,7 @@ struct ProfileHeaderView: View {
 // MARK: - Compact Sticky Bar
 private struct CollapsedProfileBar: View {
     let user: User
+    var isOnline: Bool = false
     let isCurrentUser: Bool
     @Binding var isFollowing: Bool
     let onEdit: () -> Void
@@ -376,6 +395,15 @@ private struct CollapsedProfileBar: View {
         HStack(spacing: 12) {
             ProfileAvatarView(urlString: user.profileImageURL, size: 28)
                 .overlay(Circle().stroke(.white.opacity(0.9), lineWidth: 1))
+                .overlay(alignment: .bottomTrailing) {
+                    if isOnline {
+                        Circle()
+                            .fill(AppTheme.Colors.success)
+                            .frame(width: 10, height: 10)
+                            .overlay(Circle().stroke(.white, lineWidth: 1.5))
+                            .accessibilityLabel("Online")
+                    }
+                }
                 .shadow(color: .black.opacity(0.2), radius: 4, x: 0, y: 2)
 
             HStack(spacing: 6) {

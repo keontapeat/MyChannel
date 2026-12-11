@@ -808,6 +808,21 @@ final class FeaturedArtistService: ObservableObject {
             followerCount: 90000
         ),
         FeaturedArtist(
+            id: "flint-shaun-da-don",
+            name: "$haun Da Don",
+            stageName: "$haun Da Don",
+            bio: "YouTube @shaundon1202. GET $$$/ CA$H RULES, $20.00, The Money Song, Streetz F Wit Me, and Taking Ova with Murakulous.",
+            genres: ["Hip-Hop"],
+            hometown: "",
+            profileImageURL: "asset://ShaunDaDonCover",
+            bannerImageURL: "asset://ShaunDaDonCover",
+            isVerified: false,
+            verificationBadge: .none,
+            totalStreams: 0,
+            monthlyListeners: 0,
+            followerCount: 12
+        ),
+        FeaturedArtist(
             id: "flint-012",
             name: "YSR Gramz",
             stageName: "YSR Gramz",
@@ -1077,11 +1092,11 @@ final class FeaturedArtistService: ObservableObject {
         FeaturedArtist(
             id: "feat-clean-up-man",
             name: "Clean Up Man",
-            stageName: "Clean Up Man",
-            bio: "Clean up Krew 2 (2025). Top tracks: Hit You with a 5Th, Mop stick Man, Choppa Baby. Six Ward / Flint energy.",
+            stageName: "Klean Up Man",
+            bio: "Glocktober (2026). Also Jokes Up, Clean Up Krew 2, Choppa Baby, and Choppa Side.",
             genres: ["Hip-Hop", "Michigan Rap"],
-            hometown: "Michigan",
-            profileImageURL: "https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/57/00/f3/5700f331-2d06-7f5d-cb98-43970fd52874/14UMGIM00860.rgb.jpg/1000x1000bb.jpg",
+            hometown: "Beecher, Michigan",
+            profileImageURL: "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/6e/04/31/6e04319d-84dc-898e-6cf5-4b5d2ff5dfce/artwork.jpg/1000x1000bb.jpg",
             appleMusicArtistID: "1538452293",
             appleMusicURL: "https://music.apple.com/us/artist/clean-up-man/1538452293",
             isVerified: true,

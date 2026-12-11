@@ -115,8 +115,7 @@ private struct TopTenCard: View {
                     }
                 }
             )
-            .frame(width: cardWidth, height: thumbHeight)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .thumbnailCrop(width: cardWidth, height: thumbHeight, cornerRadius: 16)
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .stroke(Color.primary.opacity(0.06), lineWidth: 1)
@@ -155,7 +154,12 @@ private struct TopTenCard: View {
     // MARK: Metadata
     private var metadata: some View {
         HStack(alignment: .top, spacing: 10) {
-            CreatorAvatar(video: video)
+            LiveCreatorAvatar(
+                creatorId: video.creator.id,
+                fallbackURL: video.creator.profileImageURL,
+                fallbackName: video.creator.displayName,
+                size: 30
+            )
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(video.title)
@@ -167,8 +171,7 @@ private struct TopTenCard: View {
                     .frame(height: 38, alignment: .top)
 
                 HStack(spacing: 4) {
-                    Text(video.creator.displayName)
-                        .lineLimit(1)
+                    LiveCreatorName(creatorId: video.creator.id, fallback: video.creator.displayName)
                     if video.creator.isVerified {
                         Image(systemName: "checkmark.seal.fill")
                             .font(.system(size: 10))
@@ -216,9 +219,8 @@ private struct CreatorAvatar: View {
     let video: Video
 
     private var avatarURLs: [URL] {
-        guard let s = video.creator.profileImageURL,
-              !s.isEmpty,
-              let u = URL(string: s) else { return [] }
+        let raw = LiveProfileIdentity.shared.imageURL(for: video.creator.id, fallback: video.creator.profileImageURL)
+        guard let s = raw, !s.isEmpty, let u = URL(string: s) else { return [] }
         return [u]
     }
 

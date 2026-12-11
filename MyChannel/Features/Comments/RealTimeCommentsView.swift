@@ -59,6 +59,8 @@ struct RealTimeCommentsView: View {
                             onReport: { commentId in
                                 commentsManager.reportComment(commentId: commentId)
                             },
+                            canDelete: AppState.shared.currentUser?.id == comment.author.id,
+                            onDelete: { commentsManager.deleteComment(commentId: comment.id) },
                             canPin: AppState.shared.currentUser?.id == video.creatorId,
                             isPinned: commentsManager.pinnedCommentId == comment.id,
                             onPin: { commentsManager.pin(commentId: comment.id) },
@@ -251,6 +253,8 @@ struct RealTimeCommentRow: View {
     let onLike: (String) -> Void
     let onReply: (RealTimeComment) -> Void
     let onReport: (String) -> Void
+    var canDelete: Bool = false
+    var onDelete: (() -> Void)? = nil
     var canPin: Bool = false
     var isPinned: Bool = false
     var onPin: (() -> Void)? = nil
@@ -268,27 +272,17 @@ struct RealTimeCommentRow: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
                 // Author avatar
-                AsyncImage(url: URL(string: comment.author.profileImageURL ?? "")) { image in
-                    image
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                } placeholder: {
-                    Circle()
-                        .fill(AppTheme.Colors.surface)
-                        .overlay(
-                            Text(String(comment.author.displayName.prefix(1)))
-                                .font(.caption)
-                                .fontWeight(.bold)
-                                .foregroundColor(AppTheme.Colors.textTertiary)
-                        )
-                }
-                .frame(width: 32, height: 32)
-                .clipShape(Circle())
+                LiveCreatorAvatar(
+                    creatorId: comment.author.id,
+                    fallbackURL: comment.author.profileImageURL,
+                    fallbackName: comment.author.displayName,
+                    size: 32
+                )
                 
                 VStack(alignment: .leading, spacing: 8) {
                     // Comment header
                     HStack(spacing: 6) {
-                        Text(comment.author.displayName)
+                        LiveCreatorName(creatorId: comment.author.id, fallback: comment.author.displayName)
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(AppTheme.Colors.textPrimary)
                         
@@ -323,6 +317,7 @@ struct RealTimeCommentRow: View {
                                 .font(.system(size: 14))
                                 .foregroundColor(AppTheme.Colors.textTertiary)
                         }
+                        .accessibilityLabel("Comment options")
                     }
                     
                     // 🔥 YOUTUBE PARITY: Comment text with clickable timestamps, @mentions, #hashtags
@@ -439,6 +434,12 @@ struct RealTimeCommentRow: View {
                     Button("Unpin") { onUnpin?() }
                 } else {
                     Button("Pin") { onPin?() }
+                }
+            }
+            if canDelete {
+                Button("Delete", role: .destructive) {
+                    HapticManager.shared.notification(type: .warning)
+                    onDelete?()
                 }
             }
             Button("Report") { onReport(comment.id) }
@@ -913,6 +914,21 @@ class RealTimeCommentsManager: ObservableObject {
         Task { await CommentsFirestoreService.shared.toggleLike(videoId: vId, commentId: commentId, userId: uid, add: add) }
     }
     
+    func deleteComment(commentId: String) {
+        guard let videoId else { return }
+        let previous = comments
+        comments.removeAll { $0.id == commentId }
+        if pinnedCommentId == commentId { pinnedCommentId = nil }
+        Task {
+            do {
+                try await CommentsFirestoreService.shared.delete(videoId: videoId, commentId: commentId)
+            } catch {
+                comments = previous
+                NotificationManager.shared.showError("Couldn't delete that comment.")
+            }
+        }
+    }
+
     func reportComment(commentId: String) {
         guard let reporterId = AppState.shared.currentUser?.id,
               let videoId,

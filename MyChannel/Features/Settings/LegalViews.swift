@@ -60,6 +60,20 @@ struct TermsView: View {
                     • Tax obligations are the responsibility of creators
                     """)
                     
+                    TermsSection(title: "6a. MyChannel Plus+ Auto-Renewable Subscription", content: """
+                    MyChannel Plus+ is an auto-renewable subscription offered in two lengths:
+                    • Monthly — $4.99 per month
+                    • Annual — $49.99 per year ($4.17 per month)
+
+                    Prices are in U.S. dollars and may vary by storefront; the exact price for your region is shown on the purchase screen before you confirm.
+
+                    • Payment is charged to your Apple Account at confirmation of purchase.
+                    • The subscription renews automatically for the same length at the same price unless auto-renew is turned off at least 24 hours before the end of the current period.
+                    • Your Apple Account is charged for renewal within 24 hours prior to the end of the current period.
+                    • Any unused portion of a free trial is forfeited when you purchase a subscription.
+                    • Manage your subscription or turn off auto-renew in Settings › Apple Account › Subscriptions after purchase.
+                    """)
+
                     TermsSection(title: "7. Intellectual Property", content: """
                     • MyChannel and its features are protected by copyright and trademark
                     • You may not copy, modify, or distribute our proprietary content

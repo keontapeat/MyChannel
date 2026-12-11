@@ -108,12 +108,12 @@ final class VideoCoCreatorAGI: ObservableObject {
     }
     
     private func analyzeFrameViralPotential(_ videoURL: URL, _ timestamp: TimeInterval) async -> Double {
-        guard AppConfig.Features.enableAICoCreator else { return Double.random(in: 0.3...0.95) }
+        guard AppConfig.Features.enableAICoCreator else { return 0 }
         struct Req: Encodable { let task: String; let videoURL: String; let timestamp: Double }
         struct Raw: Decodable { let viralScore: Double?; let facialExpression: String?; let action: String?; let composition: Double?; let emotion: String? }
         let r: Raw? = try? await CloudRunAgentRouter.post(.superAITeam, path: "/predict",
             body: Req(task: "analyze_frame_viral_potential", videoURL: videoURL.absoluteString, timestamp: timestamp), timeout: 30)
-        return r?.viralScore ?? Double.random(in: 0.3...0.95)
+        return r?.viralScore ?? 0
     }
     
     private func detectMomentType(_ score: Double) -> MomentType {
@@ -221,12 +221,12 @@ final class VideoCoCreatorAGI: ObservableObject {
     }
     
     private func runCTRModel(_ features: [Double]) async -> Double {
-        guard AppConfig.Features.enableAICoCreator else { return features.reduce(0, +) / Double(max(features.count, 1)) * 0.15 }
+        guard AppConfig.Features.enableAICoCreator else { return 0 }
         struct Req: Encodable { let task: String; let features: [Double] }
         struct Raw: Decodable { let ctr: Double? }
         let r: Raw? = try? await CloudRunAgentRouter.post(.superAITeam, path: "/predict",
             body: Req(task: "predict_thumbnail_ctr", features: features), timeout: 15)
-        return r?.ctr ?? (features.reduce(0, +) / Double(max(features.count, 1)) * 0.15)
+        return r?.ctr ?? 0
     }
 
     // MARK: - 🎵 VIDEO ENHANCEMENT

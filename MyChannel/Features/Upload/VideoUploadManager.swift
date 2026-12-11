@@ -62,7 +62,7 @@ class VideoUploadManager: ObservableObject {
     @Published var thumbnailTime: TimeInterval = 1.0
     
     private let maxVideoSize: Int64 = 2_000_000_000 // 2GB
-    private let allowedFormats = ["mp4", "mov", "avi", "mkv"]
+    private let allowedFormats = ["mp4", "mov", "m4v", "webm", "avi", "mkv"]
 
     // Pending auxiliary media (captions/dubs) to upload alongside video
     @Published var pendingCaptions: [(url: URL, lang: String)] = []
@@ -75,10 +75,19 @@ class VideoUploadManager: ObservableObject {
     // 🔥 NUCLEAR FIX #1: Upload cancellation support
     private var uploadTask: Task<Video, Error>?
     @Published var isCancelling: Bool = false
+    @Published var didCancelUpload: Bool = false
+    /// Comma-separated ISO country codes, for example "US, GB".
+    @Published var blockedRegionCodes: String = ""
+    /// Second thumbnail used when the creator turns on a thumbnail test.
+    @Published var alternateThumbnail: UIImage?
+    private var uploadGeneration = 0
     // 🔥 FIX #2: Track the live Firebase Storage transfer(s) so cancelUpload()
     // actually stops the network upload instead of only abandoning the Swift Task.
     #if canImport(FirebaseStorage)
     private var activeStorageUploadTasks: [StorageUploadTask] = []
+    #endif
+    #if canImport(FirebaseFirestore)
+    private var processingListener: ListenerRegistration?
     #endif
     
     // 🔥 Flicks/Shorts mode - when true, saves to "shorts" collection
@@ -153,53 +162,126 @@ class VideoUploadManager: ObservableObject {
     
     // MARK: - Video Processing
     private func validateVideo(at url: URL) async throws {
-        let asset = AVAsset(url: url)
-        
         let fileSize = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64 ?? 0
+        if fileSize <= 0 {
+            throw UploadError.emptyFile
+        }
         if fileSize > maxVideoSize {
             throw UploadError.fileTooLarge
         }
-        
+
         let fileExtension = url.pathExtension.lowercased()
-        if !allowedFormats.contains(fileExtension) {
+        if !fileExtension.isEmpty && !allowedFormats.contains(fileExtension) {
             throw UploadError.unsupportedFormat
         }
-        
+
+        let asset = AVAsset(url: url)
         let duration = try await asset.load(.duration)
         let durationSeconds = CMTimeGetSeconds(duration)
+        guard durationSeconds.isFinite, durationSeconds > 0 else {
+            throw UploadError.noVideoTrack
+        }
         if durationSeconds > 43200 {
             throw UploadError.videoTooLong
         }
-        
-        let videoTracks = try await asset.load(.tracks)
+        videoDuration = durationSeconds
+
+        let videoTracks = try await asset.loadTracks(withMediaType: .video)
         if videoTracks.isEmpty {
             throw UploadError.noVideoTrack
         }
     }
+
+    /// Copies, checks, and — for Flicks longer than 60 seconds — trims the source
+    /// before any bytes are uploaded.
+    private func prepareUploadFile() async throws -> URL {
+        try Task.checkCancellation()
+
+        let startingURL: URL
+        if let existing = videoURL, FileManager.default.fileExists(atPath: existing.path) {
+            startingURL = existing
+        } else if let data = videoData {
+            let temp = FileManager.default.temporaryDirectory
+                .appendingPathComponent("upload_\(UUID().uuidString)")
+                .appendingPathExtension("mp4")
+            try data.write(to: temp, options: .atomic)
+            videoURL = temp
+            startingURL = temp
+        } else {
+            throw UploadError.noVideoSelected
+        }
+
+        try await validateVideo(at: startingURL)
+        try Task.checkCancellation()
+
+        if isFlicksMode, videoDuration > 60 {
+            isCompressing = true
+            defer { isCompressing = false }
+            try await autoTrimToFlicksIfNeeded()
+            guard let trimmed = videoURL, FileManager.default.fileExists(atPath: trimmed.path) else {
+                throw UploadError.exportFailed
+            }
+            try await validateVideo(at: trimmed)
+            return trimmed
+        }
+
+        return videoURL ?? startingURL
+    }
+
+    /// The thumbnail the creator actually picked. Index 0 is the auto frame.
+    func resolvedThumbnail() -> UIImage? {
+        if selectedThumbnailIndex > 0 {
+            let customIndex = selectedThumbnailIndex - 1
+            if customThumbnails.indices.contains(customIndex) {
+                return customThumbnails[customIndex]
+            }
+        }
+        return thumbnail
+    }
+
+    static func normalizedRegionCodes(_ raw: String) -> [String] {
+        var seen = Set<String>()
+        return raw.split { $0 == "," || $0.isWhitespace || $0 == ";" }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }
+            .filter { code in
+                guard code.count == 2, code.allSatisfy(\.isLetter) else { return false }
+                return seen.insert(code).inserted
+            }
+    }
     
     // MARK: - Upload Process
-    func uploadVideo() async {
+    @discardableResult
+    func uploadVideo() async -> UploadOutcome {
         // Prevent double-start from publishing onAppear + nextStep.
         guard !isUploading else {
             print("⚠️ [VideoUploadManager] Upload already in progress — ignoring duplicate start")
-            return
+            return .ignored
         }
 
+        uploadGeneration += 1
+        let generation = uploadGeneration
+        didCancelUpload = false
         isUploading = true
         uploadProgress = 0.02
         uploadError = nil
         isCancelling = false
         isCompressing = false
 
+        defer {
+            if generation == uploadGeneration {
+                isUploading = false
+                isCancelling = false
+                isCompressing = false
+            }
+        }
+
         guard videoURL != nil || videoData != nil else {
             uploadError = "Please select a video and provide a title"
-            isUploading = false
-            return
+            return .failed(uploadError ?? "Please select a video and provide a title")
         }
         guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             uploadError = "Please select a video and provide a title"
-            isUploading = false
-            return
+            return .failed(uploadError ?? "Please select a video and provide a title")
         }
 
         // 🔥 NUCLEAR FIX #1: Create cancellable upload task
@@ -212,7 +294,7 @@ class VideoUploadManager: ObservableObject {
                     category: selectedCategory,
                     isPublic: isPublic,
                     isUnlisted: isUnlisted,
-                    thumbnailData: thumbnail?.jpegData(compressionQuality: 0.8),
+                    thumbnailData: resolvedThumbnail()?.jpegData(compressionQuality: 0.8),
                     monetizationEnabled: monetizationEnabled,
                     allowComments: allowComments,
                     madeForKids: madeForKids,
@@ -464,25 +546,30 @@ class VideoUploadManager: ObservableObject {
             // Upload captions/dubs if any were attached
             if let uploadedVideo {
                 await uploadAuxiliaryMedia(videoId: uploadedVideo.id, rootTitle: uploadedVideo.title)
+                await attachSelectedPlaylists(videoId: uploadedVideo.id)
             }
             cleanupTempFiles()
             resetForm()
+            return .success
         } catch is CancellationError {
-            // 🔥 NUCLEAR FIX #1: Handle cancellation gracefully
-            uploadError = "Upload cancelled by user"
+            if generation == uploadGeneration {
+                didCancelUpload = true
+                uploadError = nil
+            }
             print("🚫 [VideoUploadManager] Upload cancelled by user")
             #if canImport(FirebaseStorage)
             activeStorageUploadTasks.removeAll()
             #endif
+            return .cancelled
         } catch {
-            uploadError = error.localizedDescription
+            if generation == uploadGeneration {
+                uploadError = error.localizedDescription
+            }
             #if canImport(FirebaseStorage)
             activeStorageUploadTasks.removeAll()
             #endif
+            return .failed(error.localizedDescription)
         }
-        
-        isUploading = false
-        isCancelling = false
     }
     
     // 🔥 NUCLEAR FIX #1: Cancel upload functionality
@@ -493,6 +580,8 @@ class VideoUploadManager: ObservableObject {
         }
         
         print("🚫 [VideoUploadManager] Cancelling upload...")
+        uploadGeneration += 1
+        didCancelUpload = true
         isCancelling = true
         uploadTask?.cancel()
         
@@ -506,10 +595,13 @@ class VideoUploadManager: ObservableObject {
         activeStorageUploadTasks.removeAll()
         #endif
         
-        // Reset state
+        // Reset state. Bump the generation above so the in-flight task cannot
+        // clear a newer upload or surface the cancel as a failure.
         isUploading = false
+        isCancelling = false
+        isCompressing = false
         uploadProgress = 0.0
-        uploadError = "Upload cancelled by user"
+        uploadError = nil
         
         // Haptic feedback
         HapticManager.shared.notification(type: .warning)
@@ -519,10 +611,38 @@ class VideoUploadManager: ObservableObject {
 
     // MARK: - Attachments API
     func addCaption(url: URL, lang: String) {
-        pendingCaptions.append((url, lang))
+        guard let copied = copyAttachment(from: url, ext: "vtt"),
+              let code = Self.languageCode(lang) else { return }
+        pendingCaptions.append((copied, code))
     }
     func addDub(url: URL, lang: String) {
-        pendingDubs.append((url, lang))
+        guard let copied = copyAttachment(from: url, ext: "m4a"),
+              let code = Self.languageCode(lang) else { return }
+        pendingDubs.append((copied, code))
+    }
+
+    private func copyAttachment(from url: URL, ext: String) -> URL? {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        let dest = FileManager.default.temporaryDirectory
+            .appendingPathComponent("upload-\(UUID().uuidString)")
+            .appendingPathExtension(ext)
+        do {
+            if FileManager.default.fileExists(atPath: dest.path) {
+                try FileManager.default.removeItem(at: dest)
+            }
+            try FileManager.default.copyItem(at: url, to: dest)
+            return dest
+        } catch {
+            print("⚠️ [VideoUploadManager] Couldn't copy attachment: \(error)")
+            return nil
+        }
+    }
+
+    private static func languageCode(_ lang: String) -> String? {
+        let cleaned = lang.lowercased().filter { $0.isLetter || $0.isNumber }
+        guard !cleaned.isEmpty else { return nil }
+        return String(cleaned.prefix(8))
     }
 
     private func uploadAuxiliaryMedia(videoId: String, rootTitle: String) async {
@@ -531,38 +651,37 @@ class VideoUploadManager: ObservableObject {
         let rootRef = storage.reference()
         #endif
         #if canImport(FirebaseFirestore)
-        let db = Firestore.firestore()
-        let videoDoc = db.collection("videos").document(videoId)
+        let videoDoc = Firestore.firestore().collection("videos").document(videoId)
         #endif
-        // Captions
         for (url, lang) in pendingCaptions {
             #if canImport(FirebaseStorage)
-            let fileName = url.lastPathComponent
-            let path = "captions/\(videoId)/\(lang)/\(fileName)"
-            let ref = rootRef.child(path)
+            let ref = rootRef.child("subtitles/\(videoId)/\(lang).vtt")
             if let data = try? Data(contentsOf: url) {
                 let meta = StorageMetadata(); meta.contentType = "text/vtt"
                 _ = try? await ref.putDataAsync(data, metadata: meta)
                 if let dl = try? await ref.downloadURL() {
                     #if canImport(FirebaseFirestore)
-                    try? await videoDoc.setData(["captions": [lang: dl.absoluteString]], merge: true)
+                    try? await videoDoc.updateData([
+                        "captions.\(lang)": dl.absoluteString,
+                        "updatedAt": FieldValue.serverTimestamp()
+                    ])
                     #endif
                 }
             }
             #endif
         }
-        // Dubs
         for (url, lang) in pendingDubs {
             #if canImport(FirebaseStorage)
-            let fileName = url.lastPathComponent
-            let path = "dubs/\(videoId)/\(lang)/\(fileName)"
-            let ref = rootRef.child(path)
+            let ref = rootRef.child("dubs/\(videoId)/\(lang).m4a")
             if let data = try? Data(contentsOf: url) {
                 let meta = StorageMetadata(); meta.contentType = "audio/m4a"
                 _ = try? await ref.putDataAsync(data, metadata: meta)
                 if let dl = try? await ref.downloadURL() {
                     #if canImport(FirebaseFirestore)
-                    try? await videoDoc.setData(["dubs": [lang: dl.absoluteString]], merge: true)
+                    try? await videoDoc.updateData([
+                        "dubs.\(lang)": dl.absoluteString,
+                        "updatedAt": FieldValue.serverTimestamp()
+                    ])
                     #endif
                 }
             }
@@ -606,18 +725,11 @@ class VideoUploadManager: ObservableObject {
         let sourceRef = rootRef.child(sourceObjectPath)
 
         // Resolve a local file URL for putFile (never load the whole video into memory).
-        let localFileURL: URL
-        if let existing = videoURL, FileManager.default.fileExists(atPath: existing.path) {
-            localFileURL = existing
-        } else if let data = videoData {
-            let temp = FileManager.default.temporaryDirectory
-                .appendingPathComponent("upload_\(videoId)")
-                .appendingPathExtension("mp4")
-            try data.write(to: temp, options: .atomic)
-            localFileURL = temp
-            videoURL = temp
-        } else {
-            throw UploadError.noVideoSelected
+        let localFileURL = try await prepareUploadFile()
+        if metadata.isScheduled {
+            guard let scheduled = metadata.scheduledDate, scheduled > Date() else {
+                throw UploadError.scheduleInThePast
+            }
         }
 
         uploadProgress = 0.05
@@ -667,6 +779,7 @@ class VideoUploadManager: ObservableObject {
         // Optional thumbnail (public path). Only attach to Firestore when the URL
         // passes image URL rules (Firebase download hosts / image extensions).
         var thumbnailURLString = ""
+        var variantBURL = ""
         if let thumbData = metadata.thumbnailData {
             let thumbRef = rootRef.child("thumbnails/\(ownerId)/\(videoId)/cover.jpg")
             let thumbMeta = StorageMetadata()
@@ -695,6 +808,37 @@ class VideoUploadManager: ObservableObject {
                 }
             } catch {
                 print("⚠️ [VideoUploadManager] Thumbnail upload skipped: \(error.localizedDescription)")
+            }
+        }
+
+        if let alternateData = alternateThumbnail?.jpegData(compressionQuality: 0.8) {
+            let variantRef = rootRef.child("thumbnails/\(ownerId)/\(videoId)/variant-b.jpg")
+            let variantMeta = StorageMetadata()
+            variantMeta.contentType = "image/jpeg"
+            variantMeta.customMetadata = ["ownerUid": ownerId, "videoId": videoId]
+            let variantTask = variantRef.putData(alternateData, metadata: variantMeta)
+            activeStorageUploadTasks.append(variantTask)
+            do {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    var resumed = false
+                    variantTask.observe(.success) { _ in
+                        guard !resumed else { return }
+                        resumed = true
+                        continuation.resume()
+                    }
+                    variantTask.observe(.failure) { snapshot in
+                        let err = snapshot.error ?? UploadError.networkError("Thumbnail upload failed")
+                        guard !resumed else { return }
+                        resumed = true
+                        continuation.resume(throwing: err)
+                    }
+                }
+                let uploaded = try await variantRef.downloadURL().absoluteString
+                if Self.isApprovedThumbnailURL(uploaded) {
+                    variantBURL = uploaded
+                }
+            } catch {
+                print("⚠️ [VideoUploadManager] Alternate thumbnail skipped: \(error.localizedDescription)")
             }
         }
 
@@ -745,7 +889,7 @@ class VideoUploadManager: ObservableObject {
             "allowComments": metadata.allowComments,
             "likesEnabled": true,
             "downloadsEnabled": false,
-            "isPremiere": metadata.isPremiere,
+            "isPremiere": metadata.isPremiere && isScheduled,
             "status": publicationStatus,
             "processingStatus": "uploaded",
             "language": metadata.language,
@@ -754,14 +898,24 @@ class VideoUploadManager: ObservableObject {
             "notifySubscribers": metadata.notifySubscribers
         ]
         if !thumbnailURLString.isEmpty {
-            videoDoc["thumbnailURL"] = thumbnailURLString
-            videoDoc["thumbnailUrl"] = thumbnailURLString
+            // Final guard — never save a local file path or placeholder URL to Firestore.
+            if Video.isValidThumbnailURL(thumbnailURLString) {
+                videoDoc["thumbnailURL"] = thumbnailURLString
+                videoDoc["thumbnailUrl"] = thumbnailURLString
+            }
         }
         if isScheduled, let scheduled = metadata.scheduledDate {
             videoDoc["scheduledAt"] = Timestamp(date: scheduled)
         }
         if !metadata.filmingLocation.isEmpty {
             videoDoc["filmingLocation"] = metadata.filmingLocation
+        }
+        let regionCodes = Self.normalizedRegionCodes(blockedRegionCodes)
+        if !regionCodes.isEmpty {
+            videoDoc["blockedRegions"] = regionCodes
+        }
+        if !variantBURL.isEmpty, Video.isValidThumbnailURL(variantBURL) {
+            videoDoc["thumbnailVariantB"] = variantBURL
         }
 
         let db = Firestore.firestore()
@@ -879,7 +1033,7 @@ class VideoUploadManager: ObservableObject {
             allowComments: metadata.allowComments,
             processingStatus: "uploaded",
             filmingLocation: metadata.filmingLocation.isEmpty ? nil : metadata.filmingLocation,
-            isPremiere: metadata.isPremiere
+            isPremiere: metadata.isPremiere && isScheduled
         )
         #else
         throw UploadError.networkError("Firebase Storage is unavailable in this build")
@@ -896,6 +1050,41 @@ class VideoUploadManager: ObservableObject {
         return false
     }
     
+    private func attachSelectedPlaylists(videoId: String) async {
+        let playlistIds = selectedPlaylists
+        guard !playlistIds.isEmpty else { return }
+        for playlistId in playlistIds {
+            do {
+                try await PlaylistFirestoreService.shared.addVideoToPlaylist(
+                    videoId: videoId,
+                    playlistId: playlistId
+                )
+            } catch {
+                print("⚠️ [VideoUploadManager] Playlist attach failed for \(playlistId): \(error)")
+            }
+        }
+    }
+
+    func observeProcessingStatus(videoId: String, onChange: @escaping @MainActor (String) -> Void) {
+        #if canImport(FirebaseFirestore)
+        processingListener?.remove()
+        processingListener = Firestore.firestore().collection("videos").document(videoId)
+            .addSnapshotListener { snapshot, _ in
+                let status = (snapshot?.data()?["processingStatus"] as? String) ?? "uploaded"
+                Task { @MainActor in
+                    onChange(status)
+                }
+            }
+        #endif
+    }
+
+    func stopObservingProcessingStatus() {
+        #if canImport(FirebaseFirestore)
+        processingListener?.remove()
+        processingListener = nil
+        #endif
+    }
+
     // MARK: - Cleanup
     private func cleanupTempFiles() {
         if let videoURL = videoURL, videoURL.path.contains(FileManager.default.temporaryDirectory.path) {
@@ -912,18 +1101,30 @@ class VideoUploadManager: ObservableObject {
         description = ""
         selectedTags.removeAll()
         selectedCategory = .entertainment
-        isPublic = true
-        isUnlisted = false
-        monetizationEnabled = false
-        allowComments = true
+        let studio = SettingsService.shared.studioSettings
+        switch studio.uploadDefaults.defaultVisibility {
+        case .public:
+            isPublic = true
+            isUnlisted = false
+        case .unlisted:
+            isPublic = false
+            isUnlisted = true
+        case .private:
+            isPublic = false
+            isUnlisted = false
+        }
+        monetizationEnabled = studio.monetization.adsEnabled
+        allowComments = studio.privacy.allowComments
         isScheduled = false
         scheduledDate = Date().addingTimeInterval(3600)
         isPremiere = false
         filmingLocation = ""
+        blockedRegionCodes = ""
+        alternateThumbnail = nil
         ageRestricted = false
-        madeForKids = false
-        allowEmbedding = true
-        notifySubscribers = true
+        madeForKids = studio.uploadDefaults.audienceMadeForKids
+        allowEmbedding = studio.privacy.allowEmbedding
+        notifySubscribers = studio.privacy.publishToSubscriptionsFeed
         license = .standard
         language = "en"
         uploadProgress = 0.0
@@ -934,26 +1135,44 @@ class VideoUploadManager: ObservableObject {
         thumbnailTime = 1.0
         enableAutoDub = false
         autoDubLanguages.removeAll()
+        pendingCaptions.removeAll()
+        pendingDubs.removeAll()
+        customThumbnails.removeAll()
+        selectedThumbnailIndex = 0
+        selectedPlaylists.removeAll()
     }
     
     // MARK: - Video Editing (Basic)
     func trimVideo(startTime: CMTime, endTime: CMTime) async throws -> URL {
         guard let videoURL = videoURL else { throw UploadError.noVideoSelected }
-        
+
         let asset = AVAsset(url: videoURL)
         let composition = AVMutableComposition()
-        
+        let assetDuration = try await asset.load(.duration)
+        let safeEnd = CMTimeMinimum(endTime, assetDuration)
+        guard CMTimeCompare(safeEnd, startTime) > 0 else {
+            throw UploadError.exportFailed
+        }
+        let timeRange = CMTimeRange(start: startTime, end: safeEnd)
+
         guard let videoTrack = try await asset.loadTracks(withMediaType: .video).first else {
             throw UploadError.noVideoTrack
         }
-        
+
         let compositionVideoTrack = composition.addMutableTrack(
             withMediaType: .video,
             preferredTrackID: kCMPersistentTrackID_Invalid
         )
-        
-        let timeRange = CMTimeRange(start: startTime, end: endTime)
         try compositionVideoTrack?.insertTimeRange(timeRange, of: videoTrack, at: .zero)
+        compositionVideoTrack?.preferredTransform = try await videoTrack.load(.preferredTransform)
+
+        if let audioTrack = try await asset.loadTracks(withMediaType: .audio).first,
+           let compositionAudioTrack = composition.addMutableTrack(
+            withMediaType: .audio,
+            preferredTrackID: kCMPersistentTrackID_Invalid
+           ) {
+            try compositionAudioTrack.insertTimeRange(timeRange, of: audioTrack, at: .zero)
+        }
         
         let outputURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("trimmed_\(UUID().uuidString)")
@@ -1040,13 +1259,22 @@ enum VideoLicense: String, Codable, CaseIterable {
     }
 }
 
+enum UploadOutcome {
+    case success
+    case cancelled
+    case failed(String)
+    case ignored
+}
+
 enum UploadError: Error, LocalizedError {
     case fileTooLarge
+    case emptyFile
     case unsupportedFormat
     case videoTooLong
     case noVideoTrack
     case noVideoSelected
     case exportFailed
+    case scheduleInThePast
     case networkError(String)
     case missingAuthenticatedUser
     
@@ -1054,16 +1282,20 @@ enum UploadError: Error, LocalizedError {
         switch self {
         case .fileTooLarge:
             return "Video file is too large (max 2GB)"
+        case .emptyFile:
+            return "This video file is empty."
         case .unsupportedFormat:
-            return "Unsupported video format"
+            return "Unsupported video format. Use MP4, MOV, WebM, or MKV."
         case .videoTooLong:
             return "Video is too long (max 12 hours)"
         case .noVideoTrack:
-            return "Video file has no video track"
+            return "This video couldn't be read. Try another file."
         case .noVideoSelected:
             return "No video selected"
         case .exportFailed:
-            return "Failed to export video"
+            return "Failed to prepare the video for upload"
+        case .scheduleInThePast:
+            return "Choose a future publish time."
         case .networkError(let message):
             return "Network error: \(message)"
         case .missingAuthenticatedUser:

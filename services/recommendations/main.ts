@@ -1,5 +1,6 @@
 import express, {type Request, type Response} from 'express';
 import cors from 'cors';
+import {createClient as createRedisClient, type RedisClientType} from 'redis';
 import {createClient} from '@supabase/supabase-js';
 import rateLimit from 'express-rate-limit';
 import admin from 'firebase-admin';
@@ -9,6 +10,57 @@ if (!admin.apps.length) admin.initializeApp();
 if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) {
   throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_KEY');
 }
+
+// ---------------------------------------------------------------------------
+// Redis cache — gracefully degrades if unavailable (cold start, no REDIS_URL)
+// ---------------------------------------------------------------------------
+let redisClient: RedisClientType | null = null;
+let redisReady = false;
+
+async function initRedis(): Promise<void> {
+  if (!process.env.REDIS_URL) return;
+  try {
+    redisClient = createRedisClient({
+      url: process.env.REDIS_URL,
+      socket: {
+        reconnectStrategy: (retries) => (retries > 6 ? false : Math.min(retries * 150, 3000)),
+      },
+    }) as RedisClientType;
+    redisClient.on('error', (err) => console.error('[Redis] error', err.message));
+    redisClient.on('ready', () => { redisReady = true; });
+    redisClient.on('end', () => { redisReady = false; });
+    await redisClient.connect();
+    redisReady = true;
+    console.log('✅ [Redis] connected');
+  } catch (err) {
+    console.warn('[Redis] unavailable — running without cache:', (err as Error).message);
+  }
+}
+
+async function cacheGet<T>(key: string): Promise<T | null> {
+  if (!redisReady || !redisClient) return null;
+  try {
+    const raw = await redisClient.get(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch { return null; }
+}
+
+async function cacheSet(key: string, value: unknown, ttlSeconds: number): Promise<void> {
+  if (!redisReady || !redisClient) return;
+  try {
+    await redisClient.setEx(key, ttlSeconds, JSON.stringify(value));
+  } catch { /* non-fatal */ }
+}
+
+async function cacheDel(pattern: string): Promise<void> {
+  if (!redisReady || !redisClient) return;
+  try {
+    const keys = await redisClient.keys(pattern);
+    if (keys.length) await redisClient.del(keys);
+  } catch { /* non-fatal */ }
+}
+
+initRedis().catch(console.error);
 
 const app = express();
 const supabase = createClient(
@@ -568,51 +620,56 @@ async function getPopularVideos(limit: number = 10): Promise<VideoRow[]> {
   return (videos ?? []).map(normalizeVideo);
 }
 
-// Get trending videos with time decay
+// ---------------------------------------------------------------------------
+// Trending score: Hacker News gravity formula with engagement boost.
+// score = (views + like_weight * likes) / (age_hours + 2)^gravity
+// A video published today with 50k views beats one from 3 years ago with 1M.
+// ---------------------------------------------------------------------------
+const TRENDING_GRAVITY = 1.5;
+const TRENDING_LIKE_WEIGHT = 5; // likes count 5× more than views toward trending
+
+function trendingScore(video: VideoRow): number {
+  const publishedAt = new Date(video.published_at || video.created_at);
+  const ageHours = Math.max(0, (Date.now() - publishedAt.getTime()) / 3_600_000);
+  const engagement = (video.view_count ?? 0) + TRENDING_LIKE_WEIGHT * (video.like_count ?? 0);
+  return engagement / Math.pow(ageHours + 2, TRENDING_GRAVITY);
+}
+
+// Get trending videos — fetch a large candidate window, score with time-decay, sort.
 async function getTrendingVideos(
   limit: number = 10,
   timeframe: 'day' | 'week' | 'month' = 'week',
 ): Promise<VideoRow[]> {
-  let timeFilter = '';
   const now = new Date();
-  
-  switch (timeframe) {
-    case 'day':
-      timeFilter = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
-      break;
-    case 'week':
-      timeFilter = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
-      break;
-    case 'month':
-      timeFilter = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
-      break;
-    default:
-      timeFilter = '';
-  }
+  const msPerDay = 86_400_000;
+  const windowMs = timeframe === 'day' ? msPerDay : timeframe === 'week' ? 7 * msPerDay : 30 * msPerDay;
+  // Pull 2× the window for older long-tail content that might still be surfacing
+  const candidateCutoff = new Date(now.getTime() - windowMs * 2).toISOString();
 
-  let query = supabase
+  const {data: videos, error} = await supabase
     .from('videos')
     .select(`
-      id, title, description, thumbnail_url, duration, view_count, 
+      id, title, description, thumbnail_url, duration, view_count,
       like_count, comment_count, created_at, published_at,
       users!inner(
         id, username, display_name, avatar_url, verified, subscriber_count
       )
     `)
     .eq('status', 'ready')
-    .eq('visibility', 'public');
-
-  if (timeFilter) {
-    query = query.gte('published_at', timeFilter);
-  }
-
-  const {data: videos, error} = await query
-    .order('view_count', { ascending: false })
-    .order('like_count', { ascending: false })
-    .limit(limit);
+    .eq('visibility', 'public')
+    .gte('published_at', candidateCutoff)
+    // Pull enough candidates to rank after score-sort
+    .limit(limit * 6);
 
   if (error) throw error;
-  return (videos ?? []).map(normalizeVideo);
+  const rows = (videos ?? []).map(normalizeVideo);
+
+  // Score, sort by gravity-decayed score, return top N
+  return rows
+    .map((v) => ({v, score: trendingScore(v)}))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map(({v}) => v);
 }
 
 // MARK: - API Endpoints
@@ -640,20 +697,32 @@ function formatVideos(videos: VideoRow[]) {
   }));
 }
 
-// Get personalized recommendations for authenticated user
+// ---------------------------------------------------------------------------
+// Personal recommendations — serve from pre-computed Redis cache when available,
+// fall back to real-time hybrid on cache miss.
+// ---------------------------------------------------------------------------
 app.get('/v1/recommendations/personal', async (req, res) => {
   try {
     const user = await requireUser(req, res);
     if (!user) return;
     const userId = user.userId;
     const limit = parseLimit(req.query.limit, 20, 50);
-    const candidateLimit = limit * 3;
     const algorithm = String(req.query.algorithm || 'hybrid');
     if (!['content', 'collaborative', 'hybrid'].includes(algorithm)) {
       return res.status(400).json({error: 'Invalid algorithm'});
     }
 
+    // Try pre-computed cache first (populated by /v1/recommendations/precompute)
+    const cacheKey = `rec:personal:${userId}:${algorithm}:${limit}`;
+    const cached = await cacheGet<ReturnType<typeof formatVideos>>(cacheKey);
+    if (cached) {
+      return res.json({videos: cached, algorithm, userId, cached: true});
+    }
+
+    // Cache miss — compute live, parallelise content+collab fetches
+    const candidateLimit = limit * 3;
     let recommendations: VideoRow[] = [];
+
     switch (algorithm) {
       case 'content':
         recommendations = await getContentBasedRecommendations(userId, candidateLimit);
@@ -663,14 +732,10 @@ app.get('/v1/recommendations/personal', async (req, res) => {
         break;
       case 'hybrid':
       default: {
-        const contentRecs = await getContentBasedRecommendations(
-          userId,
-          Math.ceil(candidateLimit * 0.7),
-        );
-        const collaborativeRecs = await getCollaborativeRecommendations(
-          userId,
-          Math.ceil(candidateLimit * 0.3),
-        );
+        const [contentRecs, collaborativeRecs] = await Promise.all([
+          getContentBasedRecommendations(userId, Math.ceil(candidateLimit * 0.7)),
+          getCollaborativeRecommendations(userId, Math.ceil(candidateLimit * 0.3)),
+        ]);
         recommendations = [...contentRecs, ...collaborativeRecs];
         break;
       }
@@ -682,18 +747,20 @@ app.get('/v1/recommendations/personal', async (req, res) => {
       limit,
     );
 
-    res.json({
-      videos: formatVideos(recommendations),
-      algorithm,
-      userId,
-    });
+    const formatted = formatVideos(recommendations);
+    await cacheSet(cacheKey, formatted, 1200); // 20 min — stale is fine for recs
+
+    res.json({videos: formatted, algorithm, userId, cached: false});
   } catch (error) {
     console.error('Personal recommendations error:', error);
     res.status(500).json({error: 'Failed to get recommendations'});
   }
 });
 
-// Get trending videos
+// ---------------------------------------------------------------------------
+// Trending — cached globally per timeframe for 5 minutes.
+// Candidates are user-agnostic; per-viewer policy filter runs after.
+// ---------------------------------------------------------------------------
 app.get('/v1/recommendations/trending', async (req, res) => {
   try {
     const authentication = await optionalAuthenticatedUser(req, res);
@@ -704,28 +771,29 @@ app.get('/v1/recommendations/trending', async (req, res) => {
       return res.status(400).json({error: 'Invalid timeframe'});
     }
 
+    const candidateCacheKey = `rec:trending:${timeframe}:${limit * 3}`;
+    let candidates = await cacheGet<VideoRow[]>(candidateCacheKey);
+    if (!candidates) {
+      candidates = await getTrendingVideos(limit * 3, timeframe as 'day' | 'week' | 'month');
+      await cacheSet(candidateCacheKey, candidates, 300); // 5 min
+    }
+
     const viewer = await loadViewerPolicy(authentication.user);
-    const candidates = await getTrendingVideos(
-      limit * 3,
-      timeframe as 'day' | 'week' | 'month',
-    );
     const videos = diversifyCreators(
       await filterRecommendationCandidates(candidates, viewer, false),
       limit,
     );
 
-    res.json({
-      videos: formatVideos(videos),
-      timeframe,
-      algorithm: 'trending',
-    });
+    res.json({videos: formatVideos(videos), timeframe, algorithm: 'trending'});
   } catch (error) {
     console.error('Trending recommendations error:', error);
     res.status(500).json({error: 'Failed to get trending videos'});
   }
 });
 
-// Get similar videos for a specific video
+// ---------------------------------------------------------------------------
+// Similar videos — candidate set cached per video for 30 minutes.
+// ---------------------------------------------------------------------------
 app.get('/v1/recommendations/similar/:videoId', async (req, res) => {
   try {
     const authentication = await optionalAuthenticatedUser(req, res);
@@ -752,51 +820,153 @@ app.get('/v1/recommendations/similar/:videoId', async (req, res) => {
     }
 
     const currentPolicy = await loadVideoPolicies([videoId]);
-    if (!isVideoPolicyEligible(
-      videoId,
-      creatorId,
-      currentPolicy.get(videoId),
-      viewer,
-      false,
-    )) {
+    if (!isVideoPolicyEligible(videoId, creatorId, currentPolicy.get(videoId), viewer, false)) {
       return res.status(404).json({error: 'Video not found'});
     }
 
-    const {data: similarVideos, error: similarError} = await supabase
-      .from('videos')
-      .select(`
-        id, title, description, thumbnail_url, duration, view_count,
-        like_count, comment_count, created_at, published_at,
-        users!inner(
-          id, username, display_name, avatar_url, verified, subscriber_count
-        )
-      `)
-      .eq('status', 'ready')
-      .eq('visibility', 'public')
-      .neq('id', videoId)
-      .or(`category.eq.${category},user_id.eq.${creatorId}`)
-      .order('view_count', {ascending: false})
-      .limit(limit * 3);
+    const candidateCacheKey = `rec:similar:${videoId}:candidates`;
+    let candidates = await cacheGet<VideoRow[]>(candidateCacheKey);
+    if (!candidates) {
+      const {data: similarVideos, error: similarError} = await supabase
+        .from('videos')
+        .select(`
+          id, title, description, thumbnail_url, duration, view_count,
+          like_count, comment_count, created_at, published_at,
+          users!inner(
+            id, username, display_name, avatar_url, verified, subscriber_count
+          )
+        `)
+        .eq('status', 'ready')
+        .eq('visibility', 'public')
+        .neq('id', videoId)
+        .or(`category.eq.${category},user_id.eq.${creatorId}`)
+        .order('like_count', {ascending: false}) // engagement over raw views
+        .limit(limit * 4);
 
-    if (similarError) throw similarError;
-    const candidates = (similarVideos ?? []).map(normalizeVideo);
+      if (similarError) throw similarError;
+      candidates = (similarVideos ?? []).map(normalizeVideo);
+      await cacheSet(candidateCacheKey, candidates, 1800); // 30 min
+    }
+
     const recommendations = diversifyCreators(
-      await filterRecommendationCandidates(
-        candidates,
-        viewer,
-        authentication.user !== null,
-      ),
+      await filterRecommendationCandidates(candidates, viewer, authentication.user !== null),
       limit,
     );
 
-    res.json({
-      videos: formatVideos(recommendations),
-      baseVideoId: videoId,
-      algorithm: 'similar',
-    });
+    res.json({videos: formatVideos(recommendations), baseVideoId: videoId, algorithm: 'similar'});
   } catch (error) {
     console.error('Similar videos error:', error);
     res.status(500).json({error: 'Failed to get similar videos'});
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Pre-compute — called by Cloud Scheduler every 20 minutes.
+// Warms personal recommendation cache for a batch of active user IDs.
+// POST /v1/recommendations/precompute
+// Body: { userIds: string[], algorithm?: string }
+// Auth: service-to-service via x-precompute-secret header OR admin custom claim.
+// ---------------------------------------------------------------------------
+app.post('/v1/recommendations/precompute', async (req, res) => {
+  try {
+    // Service-to-service secret OR admin-claim user
+    const isServiceCall = !!process.env.PRECOMPUTE_SECRET &&
+      req.headers['x-precompute-secret'] === process.env.PRECOMPUTE_SECRET;
+
+    if (!isServiceCall) {
+      const user = await requireUser(req, res);
+      if (!user) return;
+      const userRecord = await admin.auth().getUser(user.userId).catch(() => null);
+      const claims = userRecord?.customClaims as Record<string, unknown> | undefined;
+      if (claims?.admin !== true) return res.status(403).json({error: 'Forbidden'});
+    }
+
+    const rawIds = req.body?.userIds;
+    if (!Array.isArray(rawIds) || rawIds.length === 0) {
+      return res.status(400).json({error: 'userIds array required'});
+    }
+    const userIds: string[] = rawIds
+      .filter((id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id))
+      .slice(0, 500);
+
+    const algorithm = String(req.body?.algorithm || 'hybrid');
+    if (!['content', 'collaborative', 'hybrid'].includes(algorithm)) {
+      return res.status(400).json({error: 'Invalid algorithm'});
+    }
+
+    const limit = 20;
+    let warmed = 0;
+    let skipped = 0;
+
+    for (const userId of userIds) {
+      const cacheKey = `rec:personal:${userId}:${algorithm}:${limit}`;
+      const existing = await cacheGet(cacheKey);
+      if (existing) { skipped++; continue; }
+
+      try {
+        let recommendations: VideoRow[] = [];
+        const candidateLimit = limit * 3;
+
+        if (algorithm === 'hybrid') {
+          const [contentRecs, collaborativeRecs] = await Promise.all([
+            getContentBasedRecommendations(userId, Math.ceil(candidateLimit * 0.7)),
+            getCollaborativeRecommendations(userId, Math.ceil(candidateLimit * 0.3)),
+          ]);
+          recommendations = [...contentRecs, ...collaborativeRecs];
+        } else if (algorithm === 'content') {
+          recommendations = await getContentBasedRecommendations(userId, candidateLimit);
+        } else {
+          recommendations = await getCollaborativeRecommendations(userId, candidateLimit);
+        }
+
+        const viewer = await loadViewerPolicy({userId});
+        recommendations = diversifyCreators(
+          await filterRecommendationCandidates(recommendations, viewer, true),
+          limit,
+        );
+        await cacheSet(cacheKey, formatVideos(recommendations), 1200);
+        warmed++;
+      } catch (err) {
+        console.error(`[precompute] failed for ${userId}:`, (err as Error).message);
+      }
+    }
+
+    res.json({warmed, skipped, total: userIds.length});
+  } catch (error) {
+    console.error('Precompute error:', error);
+    res.status(500).json({error: 'Precompute failed'});
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Cache invalidation — call when video visibility/moderation state changes.
+// POST /v1/recommendations/cache/invalidate
+// Body: { videoId?: string, type?: 'trending' | 'similar' | 'all' }
+// ---------------------------------------------------------------------------
+app.post('/v1/recommendations/cache/invalidate', async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return;
+    const userRecord = await admin.auth().getUser(user.userId).catch(() => null);
+    const claims = userRecord?.customClaims as Record<string, unknown> | undefined;
+    const isService = !!process.env.PRECOMPUTE_SECRET &&
+      req.headers['x-precompute-secret'] === process.env.PRECOMPUTE_SECRET;
+    if (!isService && claims?.admin !== true) {
+      return res.status(403).json({error: 'Forbidden'});
+    }
+
+    const type = String(req.body?.type || 'similar');
+    const videoId = req.body?.videoId ? cleanVideoId(req.body.videoId) : null;
+
+    if (type === 'trending' || type === 'all') await cacheDel('rec:trending:*');
+    if ((type === 'similar' || type === 'all') && videoId) {
+      await cacheDel(`rec:similar:${videoId}:*`);
+    }
+
+    res.json({invalidated: true, type, videoId});
+  } catch (error) {
+    console.error('Cache invalidation error:', error);
+    res.status(500).json({error: 'Invalidation failed'});
   }
 });
 

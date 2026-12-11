@@ -1,7 +1,6 @@
 default_platform(:ios)
 
 platform :ios do
-
   # ─── Beta: build + upload to TestFlight ───────────────────────────────────
   desc "Build and upload a new beta to TestFlight"
   lane :beta do
@@ -9,6 +8,7 @@ platform :ios do
     build_app(
       scheme: "MyChannel",
       export_method: "app-store",
+      export_options: "ExportOptions.plist",
       clean: true
     )
     upload_to_testflight(
@@ -28,16 +28,51 @@ platform :ios do
     build_app(
       scheme: "MyChannel",
       export_method: "app-store",
+      export_options: "ExportOptions.plist",
       clean: true
     )
     upload_to_app_store(
       force: true,
       submit_for_review: true,
       automatic_release: false,
+      # App does use IDFA via ATT for personalized ads (TrackingTransparencyService)
       submission_information: {
-        add_id_info_uses_idfa: false,
+        add_id_info_uses_idfa: true,
+        add_id_info_serves_ads: true,
+        add_id_info_tracks_install: false,
+        add_id_info_tracks_action: false,
+        content_rights_has_rights: true,
+        content_rights_contains_third_party_content: false
+      },
+      # Reviewer notes for Apple — covers real-money features and ATT
+      review_information: {
+        first_name: "Keonta",
+        last_name: "Peat",
+        phone_number: ENV["REVIEW_PHONE"] || "",
+        email_address: "keontapeat@mychannel.live",
+        demo_user: ENV["REVIEW_DEMO_USER"] || "",
+        demo_password: ENV["REVIEW_DEMO_PASSWORD"] || "",
+        notes: <<~NOTES
+          MyChannel is a creator video platform with optional real-money VS Match competitions.
+
+          REAL-MONEY FEATURES (VS Matches):
+          - Skill-based wagering for US users only (all 50 states + DC). Users outside the US cannot access wager features.
+          - Age verification (18+) is required before any wager. KYC identity verification is required for wagers >= $500.
+          - All funds flow through Stripe-backed escrow. The platform fee is 10%.
+          - Daily wager limits are enforced per account tier ($100 for new accounts).
+          - A demo account pre-loaded with balance is provided above for testing the full wager flow.
+
+          APP TRACKING TRANSPARENCY:
+          - The app uses IDFA for personalized ad delivery via AdMob. ATT prompt is shown after the user completes signup, per Apple guidelines.
+
+          CONTENT MODERATION:
+          - User-generated content is screened by automated moderation before going live.
+          - Users can report and block other users inline on any video, comment, or profile.
+          - Our moderation team reviews flagged content within 24 hours.
+        NOTES
       }
     )
+    notify_slack("🚀 MyChannel #{lane_context[SharedValues::VERSION_NUMBER]} (#{lane_context[SharedValues::BUILD_NUMBER]}) submitted to App Store Review")
   end
 
   # ─── Tests ────────────────────────────────────────────────────────────────
@@ -45,7 +80,7 @@ platform :ios do
   lane :tests do
     run_tests(
       scheme: "MyChannel",
-      devices: ["iPad Air 11-inch (M4)"]
+      devices: ["iPhone 16 Pro"]
     )
   end
 
@@ -61,11 +96,11 @@ platform :ios do
     slack(
       message: message,
       slack_url: ENV["SLACK_WEBHOOK_URL"] || ""
-    ) if ENV["SLACK_WEBHOOK_URL"]
+    ) if ENV["SLACK_WEBHOOK_URL"] && !ENV["SLACK_WEBHOOK_URL"].empty?
   end
 
   error do |lane, exception|
     puts "❌ Lane #{lane} failed: #{exception.message}"
+    notify_slack("❌ MyChannel #{lane} lane failed: #{exception.message}")
   end
-
 end

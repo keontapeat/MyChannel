@@ -112,14 +112,9 @@ struct AccountAndHistoryReceivers: ViewModifier {
                     historyVideoToOpen = video
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .openLiveTVFromHistory)) { note in
-                guard let item = note.object as? WatchHistoryItem else { return }
-                let channels = LiveTVManager.shared.channels.isEmpty ? LiveTVChannel.appStoreSafeChannels : LiveTVManager.shared.channels
-                if let channel = channels.first(where: { $0.id == item.contentId }) {
-                    historyLiveTVToOpen = channel
-                } else {
-                    NotificationCenter.default.post(name: NSNotification.Name("SwitchToHomeTab"), object: nil)
-                }
+            .onReceive(NotificationCenter.default.publisher(for: .openLiveTVFromHistory)) { _ in
+                // Live TV disabled (Guideline 5.2.2/5.2.3) — do nothing
+                guard AppConfig.Features.enableLiveTV else { return }
             }
             .onReceive(NotificationCenter.default.publisher(for: .openStoryFromHistory)) { note in
                 guard let item = note.object as? WatchHistoryItem else { return }
@@ -169,7 +164,16 @@ struct DeepNavigationReceivers: ViewModifier {
             // Deep links: mychannel://video/{id}?t=90 → open the video (start time
             // is applied by the player once its duration is known).
             .onReceive(DeepLinkService.shared.$pendingLink) { target in
-                guard let target, target.type == .video, !target.targetId.isEmpty else { return }
+                guard let target else { return }
+                if target.type == .studio {
+                    if !target.targetId.isEmpty {
+                        videoIdForStudio = target.targetId
+                    }
+                    showingCreatorStudio = true
+                    DeepLinkService.shared.clearPending()
+                    return
+                }
+                guard target.type == .video, !target.targetId.isEmpty else { return }
                 let videoId = target.targetId
                 DeepLinkService.shared.clearPending()
                 Task { @MainActor in
@@ -177,6 +181,12 @@ struct DeepNavigationReceivers: ViewModifier {
                         historyVideoToOpen = video
                     }
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("OpenCreatorStudio"))) { _ in
+                showingCreatorStudio = true
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("intentOpenCreatorStudio"))) { _ in
+                showingCreatorStudio = true
             }
             .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("PresentGlobalNowPlayingSheet"))) { _ in
                 presentGlobalNowPlaying = true
@@ -351,8 +361,18 @@ private struct FullScreenCoverPresentations: ViewModifier {
                 VideoDetailView(video: video)
             }
             .fullScreenCover(item: $historyLiveTVToOpen) { channel in
-                LiveTVPlayerView(channel: channel)
-                    .environmentObject(appState)
+                if AppConfig.Features.enableLiveTV {
+                    LiveTVPlayerView(channel: channel)
+                        .environmentObject(appState)
+                } else {
+                    // A cover whose body resolves to nothing still puts a blank,
+                    // undismissable screen in front of the user (App Review 2.1(a)).
+                    UnavailableFullScreenView(
+                        title: "Live TV is unavailable",
+                        message: "This channel is not available in the current version of MyChannel.",
+                        onClose: { historyLiveTVToOpen = nil }
+                    )
+                }
             }
             .fullScreenCover(item: $historyCreatorToOpen) { creator in
                 NavigationStack {

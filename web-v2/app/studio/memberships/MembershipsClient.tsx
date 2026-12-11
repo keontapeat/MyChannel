@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronLeft, Plus, Trash2, Save, Loader2, Users, DollarSign } from 'lucide-react';
-import { collection, query, where, getDocs, addDoc, deleteDoc, doc, serverTimestamp } from 'firebase/firestore';
+import { collection, query, getDocs, addDoc, deleteDoc, doc, serverTimestamp, orderBy } from 'firebase/firestore';
 import { db, auth } from '@/lib/firebase/config';
 
 interface Tier {
@@ -48,13 +48,15 @@ export default function MembershipsClient() {
     let cancelled = false;
     const load = async () => {
       try {
-        const q = query(collection(db, 'membershipTiers'), where('channelId', '==', uid));
-        const snap = await getDocs(q);
+        const snap = await getDocs(query(
+          collection(db, 'channels', uid, 'membershipTiers'),
+          orderBy('priceCents', 'asc')
+        ));
         if (cancelled) return;
         setTiers(snap.docs.map((d) => ({
           id: d.id,
           name: d.data().name ?? '',
-          priceMonthly: d.data().priceMonthly ?? 499,
+          priceMonthly: d.data().priceCents ?? d.data().priceMonthly ?? 0,
           perks: d.data().perks ?? [],
           badgeEmoji: d.data().badgeEmoji ?? '⭐',
           memberCount: d.data().memberCount ?? 0,
@@ -79,14 +81,13 @@ export default function MembershipsClient() {
     setSaving(true);
     setError('');
     try {
-      const ref = await addDoc(collection(db, 'membershipTiers'), {
-        channelId: uid,
+      const ref = await addDoc(collection(db, 'channels', uid, 'membershipTiers'), {
         name: newName.trim(),
-        priceMonthly: priceInCents,
+        priceCents: priceInCents,
         perks: newPerks.split('\n').map((p) => p.trim()).filter(Boolean),
         badgeEmoji: newEmoji,
-        memberCount: 0,
         createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       });
       setTiers((prev) => [...prev, {
         id: ref.id,
@@ -109,9 +110,10 @@ export default function MembershipsClient() {
   };
 
   const handleDelete = async (tierId: string) => {
+    if (!uid) return;
     if (!confirm('Delete this tier? Existing members will keep access until period end.')) return;
     try {
-      await deleteDoc(doc(db, 'membershipTiers', tierId));
+      await deleteDoc(doc(db, 'channels', uid, 'membershipTiers', tierId));
       setTiers((prev) => prev.filter((t) => t.id !== tierId));
     } catch (e: any) {
       setError(e.message);

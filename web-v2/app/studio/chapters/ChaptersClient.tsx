@@ -3,8 +3,8 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronLeft, Plus, Trash2, Save, Loader2, GripVertical } from 'lucide-react';
-import { doc, getDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
-import { db } from '@/lib/firebase/config';
+import { collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, query, orderBy } from 'firebase/firestore';
+import { db, auth } from '@/lib/firebase/config';
 
 interface Chapter {
   id: string;
@@ -50,15 +50,24 @@ export default function ChaptersClient() {
     setVideoId(vid);
     if (!vid) return;
     setLoading(true);
-    getDoc(doc(db, 'videos', vid)).then((snap) => {
+    Promise.all([
+      getDoc(doc(db, 'videos', vid)),
+      getDocs(query(collection(db, 'videos', vid, 'chapters'), orderBy('startTime', 'asc'))).catch(() => null),
+    ]).then(([snap, chapterSnap]) => {
       if (!snap.exists()) { setError('Video not found'); return; }
       const d = snap.data();
       setVideoTitle(d.title ?? '');
-      const saved: Chapter[] = (d.chapters ?? []).map((c: any, i: number) => ({
+      const fromSub = chapterSnap?.docs.map((cd) => ({
+        id: cd.id,
+        title: cd.data().title ?? '',
+        startSeconds: Number(cd.data().startTime ?? cd.data().startSeconds ?? 0),
+      })) ?? [];
+      const fromArray: Chapter[] = (d.chapters ?? []).map((c: { title?: string; startSeconds?: number; startTime?: number }, i: number) => ({
         id: String(i),
         title: c.title ?? '',
-        startSeconds: c.startSeconds ?? 0,
+        startSeconds: c.startSeconds ?? c.startTime ?? 0,
       }));
+      const saved = fromSub.length > 0 ? fromSub : fromArray;
       if (saved.length > 0) setChapters(saved);
     }).catch((e) => setError(e.message))
       .finally(() => setLoading(false));
@@ -98,8 +107,24 @@ export default function ChaptersClient() {
     setSaving(true);
     setError('');
     try {
+      const uid = auth?.currentUser?.uid;
+      if (!uid) { setError('Sign in to save chapters'); setSaving(false); return; }
+      const colRef = collection(db, 'videos', videoId, 'chapters');
+      const writes = sorted.map((c) => ({ ref: doc(colRef), c }));
+      await Promise.all(writes.map(({ ref, c }) => setDoc(ref, {
+        title: c.title.trim(),
+        startTime: c.startSeconds,
+        videoId,
+        createdBy: uid,
+        updatedAt: serverTimestamp(),
+      })));
+      const keep = new Set(writes.map((w) => w.ref.id));
+      const existing = await getDocs(colRef);
+      await Promise.all(existing.docs.filter((d) => !keep.has(d.id)).map((d) => deleteDoc(d.ref)));
       await updateDoc(doc(db, 'videos', videoId), {
-        chapters: sorted.map(({ title, startSeconds }) => ({ title, startSeconds })),
+        chapters: sorted.map(({ title, startSeconds }) => ({ title, startSeconds, startTime: startSeconds })),
+        hasChapters: true,
+        chapterCount: sorted.length,
         updatedAt: serverTimestamp(),
       });
       setSaved(true);

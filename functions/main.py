@@ -1153,6 +1153,50 @@ def _sync_live_bookings_to_featured_card(client) -> None:
 
 
 @scheduler_fn.on_schedule(
+    schedule="every 1 minutes",
+    region="us-east1",
+    memory=options.MemoryOption.MB_256,
+    max_instances=1,
+    concurrency=1,
+)
+def publish_scheduled_videos(event: scheduler_fn.ScheduledEvent) -> None:
+    """Publish videos whose scheduled time has passed.
+
+    The upload stays visibility=scheduled until this job runs, even if
+    transcoding already finished. Flipping visibility while processingStatus
+    is already ready is what starts subscriber fan-out.
+    """
+    try:
+        client = firestore.client()
+        now = datetime.now(timezone.utc)
+        snaps = (
+            client.collection("videos")
+            .where("visibility", "==", "scheduled")
+            .where("scheduledAt", "<=", now)
+            .limit(25)
+            .stream()
+        )
+        for doc in snaps:
+            data = doc.to_dict() or {}
+            scheduled_at = _ts_to_dt(data.get("scheduledAt"))
+            if scheduled_at is None or scheduled_at > now:
+                continue
+            privacy = data.get("privacyStatus") or "public"
+            if privacy not in ("public", "unlisted", "private"):
+                privacy = "public"
+            doc.reference.update({
+                "visibility": privacy,
+                "status": privacy,
+                "isPublic": privacy == "public",
+                "publishedAt": firestore.SERVER_TIMESTAMP,
+                "updatedAt": firestore.SERVER_TIMESTAMP,
+            })
+            logging.info("[publish_scheduled] %s -> %s", doc.id, privacy)
+    except Exception:
+        logging.exception("publish_scheduled_videos")
+
+
+@scheduler_fn.on_schedule(
     schedule="every 15 minutes",
     region="us-east1",            # us-central1 CPU quota is exhausted; us-east1 has headroom
     memory=options.MemoryOption.MB_256,
@@ -2146,6 +2190,32 @@ def extract_thumbnails_on_ready(
         db.collection("videos").document(video_id).set(update, merge=True)
         logging.info(f"[thumbnails] set {len(candidates)} candidates for {video_id}")
 
+        # A creator-supplied second thumbnail becomes a real test once the
+        # primary frame is final. Deterministic id so retries don't duplicate it.
+        variant_b = current.get("thumbnailVariantB")
+        primary_thumb = current.get("thumbnailURL") or (candidates[0] if candidates else "")
+        if variant_b and primary_thumb and variant_b != primary_thumb:
+            test_ref = (db.collection("videos").document(video_id)
+                        .collection("abTests").document("thumbnail"))
+            if not test_ref.get().exists:
+                test_ref.set({
+                    "videoId": video_id,
+                    "testName": "Thumbnail test",
+                    "variantType": "thumbnail",
+                    "variantA": primary_thumb,
+                    "variantB": variant_b,
+                    "trafficSplit": 50,
+                    "status": "active",
+                    "createdAt": firestore.SERVER_TIMESTAMP,
+                    "startedAt": firestore.SERVER_TIMESTAMP,
+                    "endedAt": None,
+                    "results": {
+                        "variantA": {"impressions": 0, "clicks": 0, "ctr": 0},
+                        "variantB": {"impressions": 0, "clicks": 0, "ctr": 0},
+                    },
+                })
+                logging.info(f"[thumbnails] started thumbnail test for {video_id}")
+
         # 🔒 Frame moderation — this is the first point real decoded frames
         # exist (sprite candidates from the Transcoder), so it runs here
         # rather than at upload-creation time. Fails soft (see
@@ -2183,6 +2253,91 @@ def extract_thumbnails_on_ready(
 
     except Exception:
         logging.exception("extract_thumbnails_on_ready")
+
+
+@firestore_fn.on_document_written(
+    document="videos/{videoId}/thumbnailSignals/{userId}",
+    region="us-east1",
+)
+def score_thumbnail_signal(
+    event: firestore_fn.Event[firestore_fn.Change[firestore_fn.DocumentSnapshot]],
+) -> None:
+    """Fold one viewer's thumbnail impression or click into the test score.
+
+    A winner is applied only after both images have 50 impressions and the
+    click-through rates differ by at least two points. The winning image
+    becomes the video thumbnail and the test stops.
+    """
+    try:
+        after = event.data.after
+        if after is None or not after.exists:
+            return
+        before = event.data.before
+        after_data = after.to_dict() or {}
+        variant = after_data.get("variant")
+        if variant not in ("A", "B"):
+            return
+        created = before is None or not before.exists
+        before_data = {} if created else (before.to_dict() or {})
+        became_click = bool(after_data.get("clickedAt")) and not before_data.get("clickedAt")
+        if not created and not became_click:
+            return
+
+        video_id = event.params["videoId"]
+        db = _db()
+        test_ref = db.collection("videos").document(video_id).collection("abTests").document("thumbnail")
+        video_ref = db.collection("videos").document(video_id)
+
+        @firestore.transactional
+        def apply(transaction):
+            snap = test_ref.get(transaction=transaction)
+            if not snap.exists:
+                return
+            data = snap.to_dict() or {}
+            if data.get("status") != "active":
+                return
+            results = dict(data.get("results") or {})
+            key = "variantA" if variant == "A" else "variantB"
+            bucket = dict(results.get(key) or {})
+            impressions = int(bucket.get("impressions") or 0)
+            clicks = int(bucket.get("clicks") or 0)
+            if created:
+                impressions += 1
+            if became_click:
+                clicks += 1
+            bucket["impressions"] = impressions
+            bucket["clicks"] = clicks
+            bucket["ctr"] = round(clicks / impressions, 4) if impressions else 0
+            results[key] = bucket
+            update = {"results": results, "updatedAt": firestore.SERVER_TIMESTAMP}
+
+            variant_a = results.get("variantA") or {}
+            variant_b = results.get("variantB") or {}
+            a_impressions = int(variant_a.get("impressions") or 0)
+            b_impressions = int(variant_b.get("impressions") or 0)
+            a_ctr = float(variant_a.get("ctr") or 0)
+            b_ctr = float(variant_b.get("ctr") or 0)
+            if a_impressions >= 50 and b_impressions >= 50 and abs(a_ctr - b_ctr) >= 0.02:
+                winner = "A" if a_ctr >= b_ctr else "B"
+                winning_url = data.get("variantA") if winner == "A" else data.get("variantB")
+                update["status"] = "completed"
+                update["winner"] = winner
+                update["endedAt"] = firestore.SERVER_TIMESTAMP
+                transaction.update(test_ref, update)
+                if winning_url:
+                    transaction.update(video_ref, {
+                        "thumbnailURL": winning_url,
+                        "thumbnailUrl": winning_url,
+                        "thumbnailVariantB": firestore.DELETE_FIELD,
+                        "updatedAt": firestore.SERVER_TIMESTAMP,
+                    })
+                logging.info("[thumbnails] %s winner %s", video_id, winner)
+                return
+            transaction.update(test_ref, update)
+
+        apply(db.transaction())
+    except Exception:
+        logging.exception("score_thumbnail_signal")
 
 
 # =============================================================================

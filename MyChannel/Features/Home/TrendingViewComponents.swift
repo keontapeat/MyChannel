@@ -525,7 +525,7 @@ struct TermsAndConditionsSheet: View {
             VStack(spacing: 0) {
                 // Header
                 VStack(spacing: 16) {
-                    Image("MC")
+                    Image("MyChannel")
                         .resizable()
                         .frame(width: 60, height: 60)
                         .clipShape(RoundedRectangle(cornerRadius: 12))

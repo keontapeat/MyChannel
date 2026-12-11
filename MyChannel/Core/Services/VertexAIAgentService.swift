@@ -350,25 +350,22 @@ class VertexAIAgentService: ObservableObject {
     /// Predict viral score
     func predictViralScore(videoTitle: String, category: String) async throws -> VertexAIViralPrediction {
         let context = "Predict viral score for: \(videoTitle), category: \(category)"
-        let response = try await callAgent(agentID: viralPredictorAgentID, sessionID: "viral-pred", query: context)
-        decisionsToday += 1
-        return VertexAIViralPrediction(viralScore: 75, confidence: 0.85, factors: ["Strong title"], optimizationTips: ["Post at peak hours"])
+        _ = try await callAgent(agentID: viralPredictorAgentID, sessionID: "viral-pred", query: context)
+        throw VertexAIAgentError.noResponseText
     }
     
     /// Get creator analytics
     func getCreatorAnalytics(creatorId: String) async throws -> VertexAICreatorAnalytics {
         let context = "Get analytics for creator: \(creatorId)"
-        let response = try await callAgent(agentID: creatorAnalyticsAgentID, sessionID: "\(creatorId)-analytics", query: context)
-        decisionsToday += 1
-        return VertexAICreatorAnalytics(totalViews: 100000, watchTime: 5000, avgViewDuration: 180, engagement: 0.15, growth: 0.25)
+        _ = try await callAgent(agentID: creatorAnalyticsAgentID, sessionID: "\(creatorId)-analytics", query: context)
+        throw VertexAIAgentError.noResponseText
     }
     
     /// Get audience insights
     func getAudienceInsights(creatorId: String) async throws -> VertexAIAudienceInsights {
         let context = "Get audience insights for: \(creatorId)"
-        let response = try await callAgent(agentID: audienceInsightsAgentID, sessionID: "\(creatorId)-audience", query: context)
-        decisionsToday += 1
-        return VertexAIAudienceInsights(demographics: ["18-24": 0.4, "25-34": 0.3], topCountries: ["US", "UK"], peakHours: [19, 20, 21], deviceBreakdown: ["mobile": 0.7, "desktop": 0.3])
+        _ = try await callAgent(agentID: audienceInsightsAgentID, sessionID: "\(creatorId)-audience", query: context)
+        throw VertexAIAgentError.noResponseText
     }
     
     /// Ask support agent
@@ -465,22 +462,15 @@ class VertexAIAgentService: ObservableObject {
         // Parse coaching advice
         // For now, return enhanced suggestions
         
+        _ = currentTitle
         return CoachingResponse(
-            suggestedTitles: [
-                currentTitle + " (Optimized)",
-                currentTitle + " - Full Guide",
-                "How to: " + currentTitle
-            ],
-            optimizedDescription: "AI-optimized description coming soon...",
-            recommendedTags: ["ai", "optimized", "mychannel"],
-            bestPostingTime: "6:00 PM EST",
-            predictedViews: Int.random(in: 10000...100000),
-            tips: [
-                "Add timestamps in description",
-                "Use emotional thumbnail",
-                "Post during peak hours"
-            ],
-            confidence: 0.88
+            suggestedTitles: [],
+            optimizedDescription: "",
+            recommendedTags: [],
+            bestPostingTime: "",
+            predictedViews: 0,
+            tips: [],
+            confidence: 0
         )
     }
     

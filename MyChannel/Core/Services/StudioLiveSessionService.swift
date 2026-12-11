@@ -36,42 +36,41 @@ final class StudioLiveSessionService: ObservableObject {
         var endedAt: Date?
     }
 
-    /// Create a live session doc and return its id. Persists to `live_streams`.
-    func startSession(streamerId: String, title: String, description: String) async throws -> String {
-        #if canImport(FirebaseFirestore)
+    struct LiveStartResult: Equatable {
+        let id: String
+        let streamKey: String
+        let rtmpURL: String
+    }
+
+    /// Start a broadcast through the live-control service. That service writes
+    /// `live_streams` with the Admin SDK. Clients cannot set `status: live` or
+    /// store a stream key under the security rules.
+    func startSession(streamerId: String, title: String, description: String) async throws -> LiveStartResult {
         guard !streamerId.isEmpty else {
             throw NSError(domain: "Live", code: 401, userInfo: [NSLocalizedDescriptionKey: "Sign in required to go live"])
         }
-        isLoading = true; defer { isLoading = false }
-        let ref = db.collection("live_streams").document()
-        try await ref.setData([
-            "title": title,
-            "description": description,
-            "streamerId": streamerId,
-            "status": "live",
-            "viewerCount": 0,
-            "isLive": true,
-            "startedAt": FieldValue.serverTimestamp(),
-            "createdAt": FieldValue.serverTimestamp(),
-            "updatedAt": FieldValue.serverTimestamp()
-        ])
-        return ref.documentID
-        #else
-        return UUID().uuidString
-        #endif
+        isLoading = true
+        defer { isLoading = false }
+        let response = try await LiveControlService.shared.startLive(
+            LiveControlService.StartRequest(
+                title: title,
+                description: description,
+                category: "live",
+                isPublic: true,
+                enableChat: true,
+                saveReplay: true,
+                userId: streamerId
+            )
+        )
+        return LiveStartResult(id: response.id, streamKey: response.streamKey, rtmpURL: response.rtmpUrl)
     }
 
-    /// Mark a session ended.
+    /// Mark a session ended via the same server, which is allowed to change status.
     func endSession(streamId: String) async throws {
-        #if canImport(FirebaseFirestore)
-        guard !streamId.isEmpty else { return }
-        try await db.collection("live_streams").document(streamId).updateData([
-            "status": "ended",
-            "isLive": false,
-            "endedAt": FieldValue.serverTimestamp(),
-            "updatedAt": FieldValue.serverTimestamp()
-        ])
-        #endif
+        guard !streamId.isEmpty else {
+            throw NSError(domain: "Live", code: 400, userInfo: [NSLocalizedDescriptionKey: "Missing stream id"])
+        }
+        try await LiveControlService.shared.endLive(id: streamId)
     }
 
     /// Past broadcasts for this creator, newest first.
@@ -79,24 +78,32 @@ final class StudioLiveSessionService: ObservableObject {
         #if canImport(FirebaseFirestore)
         guard !streamerId.isEmpty else { return [] }
         isLoading = true; defer { isLoading = false }
-        let snap = try await db.collection("live_streams")
-            .whereField("streamerId", isEqualTo: streamerId)
-            .order(by: "startedAt", descending: true)
+        async let byUser = db.collection("live_streams")
+            .whereField("userId", isEqualTo: streamerId)
             .limit(to: limit)
             .getDocuments()
-        return snap.documents.map { doc in
+        async let byStreamer = db.collection("live_streams")
+            .whereField("streamerId", isEqualTo: streamerId)
+            .limit(to: limit)
+            .getDocuments()
+        let userSnap = try await byUser
+        let streamerSnap = (try? await byStreamer) ?? userSnap
+        var seen = Set<String>()
+        let snapDocuments = (userSnap.documents + streamerSnap.documents).filter { seen.insert($0.documentID).inserted }
+        return snapDocuments.map { doc in
             let d = doc.data()
             return StudioLiveSession(
                 id: doc.documentID,
                 title: d["title"] as? String ?? "Untitled stream",
                 description: d["description"] as? String ?? "",
-                streamerId: d["streamerId"] as? String ?? streamerId,
+                streamerId: (d["streamerId"] as? String) ?? (d["userId"] as? String) ?? streamerId,
                 status: d["status"] as? String ?? "ended",
                 viewerCount: d["viewerCount"] as? Int ?? 0,
                 startedAt: (d["startedAt"] as? Timestamp)?.dateValue() ?? Date(),
                 endedAt: (d["endedAt"] as? Timestamp)?.dateValue()
             )
         }
+        .sorted { $0.startedAt > $1.startedAt }
         #else
         return []
         #endif

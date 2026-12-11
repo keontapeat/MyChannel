@@ -469,10 +469,21 @@ struct ThermonuclearFeaturedManager: View {
                 .limit(to: 200)
             
             if !showAllVideos {
-                query = db.collection("videos")
-                    .whereField("creatorId", isEqualTo: AuthenticationManager.shared.currentUser?.id ?? "")
-                    .order(by: "createdAt", descending: true)
+                let uid = AuthenticationManager.shared.currentUser?.id ?? ""
+                let owned = try await db.collection("videos")
+                    .whereField("userId", isEqualTo: uid)
                     .limit(to: 100)
+                    .getDocuments()
+                let fallback = owned.documents.isEmpty
+                    ? try await db.collection("videos")
+                        .whereField("creatorId", isEqualTo: uid)
+                        .limit(to: 100)
+                        .getDocuments()
+                    : owned
+                allVideos = fallback.documents.compactMap { doc in
+                    try? loadVideoFromDocument(doc)
+                }
+                return
             }
             
             let snapshot = try await query.getDocuments()

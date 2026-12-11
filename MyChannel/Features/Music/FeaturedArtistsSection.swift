@@ -110,20 +110,10 @@ struct ArtistCircleCard: View {
                 // Circular artist photo
                 ZStack {
                     if let imageURL = artist.profileImageURL, let url = URL(string: imageURL) {
-                        AsyncImage(url: url) { phase in
-                            switch phase {
-                            case .success(let image):
-                                image
-                                    .resizable()
-                                    .scaledToFill()
-                            case .failure(_):
-                                artistPlaceholder
-                            case .empty:
-                                artistPlaceholder
-                                    .shimmering()
-                            @unknown default:
-                                artistPlaceholder
-                            }
+                        AppAsyncImage(url: url) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            artistPlaceholder
                         }
                     } else {
                         artistPlaceholder
@@ -173,6 +163,8 @@ struct ArtistDetailSheet: View {
     @State private var tracks: [FeaturedArtistTrack] = []
     @State private var isLoadingTracks: Bool = true
     @ObservedObject private var preview = AudioPreviewPlayer.shared
+    @ObservedObject private var storeKit = StoreKitService.shared
+    @State private var showPlusPaywall = false
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -186,10 +178,12 @@ struct ArtistDetailSheet: View {
                         .padding(.horizontal, 20)
                     actionButtons
                         .padding(.top, 20)
-                    popularTracksSection
-                        .padding(.top, 28)
-                    latestDropsSection
-                        .padding(.top, 28)
+                    if artist.appleMusicArtistID != nil || isLoadingTracks {
+                        popularTracksSection
+                            .padding(.top, 28)
+                        latestDropsSection
+                            .padding(.top, 28)
+                    }
                     bottomStatsBar
                         .padding(.top, 28)
                     Spacer().frame(height: 60)
@@ -203,6 +197,9 @@ struct ArtistDetailSheet: View {
             tracks = await featuredService.getArtistTracks(artist: artist)
             isLoadingTracks = false
         }
+        .sheet(isPresented: $showPlusPaywall) {
+            MyChannelPlusView()
+        }
     }
 
     // MARK: - Full-Bleed Hero
@@ -211,7 +208,7 @@ struct ArtistDetailSheet: View {
         ZStack(alignment: .bottomLeading) {
             let imgStr = artist.bannerImageURL ?? artist.profileImageURL
             if let str = imgStr, let url = URL(string: str) {
-                AsyncImage(url: url) { image in
+                AppAsyncImage(url: url) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Rectangle()
@@ -250,9 +247,11 @@ struct ArtistDetailSheet: View {
                         }
                     }
                 }
-                Text("\(formatNumber(artist.followerCount)) Followers  •  \(formatNumber(artist.totalStreams)) Plays")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundColor(.white.opacity(0.8))
+                if let audienceText {
+                    Text(audienceText)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(.white.opacity(0.8))
+                }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 24)
@@ -462,13 +461,20 @@ struct ArtistDetailSheet: View {
 
     private var bottomStatsBar: some View {
         HStack(spacing: 10) {
-            statsTile(icon: "person.2.fill", label: "Fans", value: formatNumber(artist.followerCount))
-            statsTile(icon: "chart.bar.fill", label: "Monthly Listeners", value: formatNumber(artist.monthlyListeners))
-            Button { HapticManager.shared.impact(style: .medium) } label: {
+            statsTile(icon: "person.2.fill", label: "Fans", value: artist.followerCount > 0 ? formatNumber(artist.followerCount) : "—")
+            statsTile(icon: "chart.bar.fill", label: "Monthly Listeners", value: artist.monthlyListeners > 0 ? formatNumber(artist.monthlyListeners) : "—")
+            Button {
+                HapticManager.shared.impact(style: .medium)
+                if storeKit.isPlusSubscriber {
+                    AppActions.openManageSubscriptions(nil)
+                } else {
+                    showPlusPaywall = true
+                }
+            } label: {
                 VStack(spacing: 2) {
-                    Text("Subscribe")
+                    Text(storeKit.isPlusSubscriber ? "Subscribed" : "Subscribe")
                         .font(.system(size: 14, weight: .bold))
-                    Text("$4.99/mo")
+                    Text(storeKit.isPlusSubscriber ? "Plus+" : "$4.99/mo")
                         .font(.system(size: 12))
                 }
                 .foregroundColor(.white)
@@ -477,6 +483,7 @@ struct ArtistDetailSheet: View {
                 .background(AppTheme.Colors.primary)
                 .clipShape(RoundedRectangle(cornerRadius: 14))
             }
+            .accessibilityLabel(storeKit.isPlusSubscriber ? "MyChannel Plus subscribed. Manage subscription." : "Subscribe to MyChannel Plus for $4.99 a month")
         }
         .padding(.horizontal, 20)
     }
@@ -560,6 +567,15 @@ struct ArtistDetailSheet: View {
         }
         guard !items.isEmpty else { return }
         AudioPreviewPlayer.shared.queueAndPlay(shuffle ? items.shuffled() : items)
+    }
+
+    private var audienceText: String? {
+        let fans = artist.followerCount
+        let plays = artist.totalStreams
+        if fans == 0 && plays == 0 { return nil }
+        if plays == 0 { return "\(formatNumber(fans)) Followers" }
+        if fans == 0 { return "\(formatNumber(plays)) Plays" }
+        return "\(formatNumber(fans)) Followers  •  \(formatNumber(plays)) Plays"
     }
 
     private func formatNumber(_ num: Int) -> String {

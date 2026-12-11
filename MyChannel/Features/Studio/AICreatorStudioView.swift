@@ -21,6 +21,12 @@ struct AICreatorStudioView: View {
     @State private var isLoadingCoach = false
     @State private var isLoadingAnalytics = false
     @State private var isLoadingAudience = false
+    @State private var channelViews = 0
+    @State private var channelLikes = 0
+    @State private var channelComments = 0
+    @State private var channelSubscribers = 0
+    @State private var channelReady = false
+    @State private var viralNote: String?
     
     @State private var videoTitle = ""
     @State private var videoCategory = "Entertainment"
@@ -42,6 +48,8 @@ struct AICreatorStudioView: View {
                 
                 // Audience Insights Section
                 audienceInsightsSection
+
+                toolsSection
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 24)
@@ -160,16 +168,10 @@ struct AICreatorStudioView: View {
             }
             
             // Viral Prediction Result (use ViralPredictorCard if available)
-            if let prediction = viralPrediction {
-                ViralPredictorCard(
-                    videoTitle: "My Video",
-                    videoCategory: "Gaming",
-                    creatorStats: CreatorStats(
-                        avgViews: 10000,
-                        avgWatchTime: 0.65,
-                        bestPostingTime: "6 PM"
-                    )
-                )
+            if let viralNote {
+                Text(viralNote)
+                    .font(.system(size: 14))
+                    .foregroundColor(AppTheme.Colors.textSecondary)
             }
         }
         .padding(20)
@@ -197,58 +199,11 @@ struct AICreatorStudioView: View {
                     .foregroundColor(AppTheme.Colors.textPrimary)
                 
                 Spacer()
-                
-                Button(action: loadCreatorCoaching) {
-                    HStack(spacing: 4) {
-                        if isLoadingCoach {
-                            ProgressView()
-                                .scaleEffect(0.8)
-                        }
-                        Text(isLoadingCoach ? "Loading..." : "Refresh")
-                            .font(.system(size: 14, weight: .medium))
-                    }
-                    .foregroundColor(AppTheme.Colors.primary)
-                }
             }
             
-            if let coaching = creatorCoaching {
-                VStack(spacing: 12) {
-                    ForEach(coaching.tips.prefix(3), id: \.self) { tip in
-                        HStack(alignment: .top, spacing: 12) {
-                            Image(systemName: "lightbulb.fill")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundColor(AppTheme.Colors.textSecondary)
-                            
-                            Text(tip)
-                                .font(.system(size: 14, weight: .regular))
-                                .foregroundColor(AppTheme.Colors.textPrimary)
-                            
-                            Spacer()
-                        }
-                        .padding(12)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10)
-                                .fill(Color(.systemGray6))
-                        )
-                    }
-                }
-            } else {
-                VStack(spacing: 12) {
-                    Image(systemName: "person.badge.shield.checkmark")
-                        .font(.system(size: 40))
-                        .foregroundColor(AppTheme.Colors.textSecondary.opacity(0.5))
-                    
-                    Text("Get personalized coaching tips")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundColor(AppTheme.Colors.textSecondary)
-                    
-                    Text("Tap refresh to load AI-powered coaching")
-                        .font(.system(size: 13, weight: .regular))
-                        .foregroundColor(AppTheme.Colors.textTertiary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 40)
-            }
+            Text("Coaching tips show up when a model returns advice for one of your videos. Nothing is invented in the meantime.")
+                .font(.system(size: 14))
+                .foregroundColor(AppTheme.Colors.textSecondary)
         }
         .padding(20)
         .background(
@@ -289,43 +244,43 @@ struct AICreatorStudioView: View {
                 }
             }
             
-            if let analytics = analytics {
+            if channelReady {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 2), spacing: 12) {
                     AIStudioStatCard(
-                        title: "Total Views",
-                        value: formatNumber(analytics.totalViews),
+                        title: "Views",
+                        value: formatNumber(channelViews),
                         icon: "eye",
                         color: .blue
                     )
-                    
                     AIStudioStatCard(
-                        title: "Watch Time",
-                        value: formatDuration(analytics.watchTime),
-                        icon: "clock",
+                        title: "Subscribers",
+                        value: formatNumber(channelSubscribers),
+                        icon: "person.2",
                         color: .purple
                     )
-                    
                     AIStudioStatCard(
-                        title: "Engagement",
-                        value: "\(Int(analytics.engagement * 100))%",
+                        title: "Likes",
+                        value: formatNumber(channelLikes),
                         icon: "hand.thumbsup",
                         color: .green
                     )
-                    
                     AIStudioStatCard(
-                        title: "Growth",
-                        value: "+\(Int(analytics.growth * 100))%",
-                        icon: "chart.line.uptrend.xyaxis",
-                        color: .orange
+                        title: "Comments",
+                        value: formatNumber(channelComments),
+                        icon: "text.bubble",
+                        color: AppTheme.Colors.primary
                     )
                 }
+                Text("Watch time and growth are not recorded yet.")
+                    .font(.system(size: 13))
+                    .foregroundColor(AppTheme.Colors.textSecondary)
             } else {
                 VStack(spacing: 12) {
                     Image(systemName: "chart.bar.xaxis")
                         .font(.system(size: 40))
                         .foregroundColor(AppTheme.Colors.textSecondary.opacity(0.5))
                     
-                    Text("Loading analytics insights...")
+                    Text(isLoadingAnalytics ? "Loading your channel..." : "Sign in to see your channel numbers.")
                         .font(.system(size: 15, weight: .medium))
                         .foregroundColor(AppTheme.Colors.textSecondary)
                 }
@@ -358,77 +313,11 @@ struct AICreatorStudioView: View {
                     .foregroundColor(AppTheme.Colors.textPrimary)
                 
                 Spacer()
-                
-                Button(action: loadAudienceInsights) {
-                    HStack(spacing: 4) {
-                        if isLoadingAudience {
-                            ProgressView()
-                                .scaleEffect(0.8)
-                        }
-                        Text(isLoadingAudience ? "Loading..." : "Refresh")
-                            .font(.system(size: 14, weight: .medium))
-                    }
-                    .foregroundColor(AppTheme.Colors.primary)
-                }
             }
-            
-            if let insights = audienceInsights {
-                VStack(spacing: 16) {
-                    // Top Countries
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Top Countries")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(AppTheme.Colors.textPrimary)
-                        
-                        HStack(spacing: 8) {
-                            ForEach(insights.topCountries.prefix(3), id: \.self) { country in
-                                Text(country)
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundColor(AppTheme.Colors.textSecondary)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        Capsule()
-                                            .fill(Color(.systemGray6))
-                                    )
-                            }
-                        }
-                    }
-                    
-                    // Peak Hours
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Peak Hours")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(AppTheme.Colors.textPrimary)
-                        
-                        HStack(spacing: 8) {
-                            ForEach(insights.peakHours.prefix(3), id: \.self) { hour in
-                                Text("\(hour):00")
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundColor(AppTheme.Colors.textSecondary)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        Capsule()
-                                            .fill(Color(.systemGray6))
-                                    )
-                            }
-                        }
-                    }
-                }
-            } else {
-                VStack(spacing: 12) {
-                    Image(systemName: "person.3")
-                        .font(.system(size: 40))
-                        .foregroundColor(AppTheme.Colors.textSecondary.opacity(0.5))
-                    
-                    Text("Loading audience insights...")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundColor(AppTheme.Colors.textSecondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 40)
-            }
+
+            Text("Country, device, and peak-hour audience data are not recorded yet.")
+                .font(.system(size: 14))
+                .foregroundColor(AppTheme.Colors.textSecondary)
         }
         .padding(20)
         .background(
@@ -444,113 +333,89 @@ struct AICreatorStudioView: View {
     // MARK: - Actions
     
     private func loadInitialData() async {
-        guard let userId = appState.currentUser?.id else { return }
-        
         await loadAnalytics()
-        await loadAudienceInsights()
-        await loadCreatorCoaching()
     }
-    
+
     private func predictViral() {
         guard !videoTitle.isEmpty else { return }
-        
         isLoadingViral = true
+        viralNote = nil
         Task {
             do {
-                let prediction = try await aiService.predictViralScore(
+                _ = try await aiService.predictViralScore(
                     videoTitle: videoTitle,
                     category: videoCategory
                 )
                 await MainActor.run {
-                    viralPrediction = prediction
+                    viralNote = "A viral score isn't available for this title yet."
                     isLoadingViral = false
                 }
             } catch {
-                print("⚠️ [AI Creator Studio] Viral prediction failed: \(error)")
                 await MainActor.run {
+                    viralNote = "A viral score isn't available for this title yet."
                     isLoadingViral = false
                 }
             }
         }
     }
-    
-    private func loadCreatorCoaching() {
-        guard let userId = appState.currentUser?.id else { return }
-        
-        isLoadingCoach = true
-        Task {
-            do {
-                let metadata = VertexVideoMetadata(
-                    title: "Sample Video",
-                    description: "Sample description",
-                    category: "Gaming",
-                    duration: 300
-                )
-                
-                let stats = CreatorStats(
-                    avgViews: 10000,
-                    avgWatchTime: 0.65,
-                    bestPostingTime: "6 PM"
-                )
-                
-                let coaching = try await aiService.getCreatorCoaching(
-                    for: userId,
-                    videoMetadata: metadata,
-                    pastPerformance: stats
-                )
-                await MainActor.run {
-                    creatorCoaching = coaching
-                    isLoadingCoach = false
-                }
-            } catch {
-                print("⚠️ [AI Creator Studio] Creator coaching failed: \(error)")
-                await MainActor.run {
-                    isLoadingCoach = false
-                }
-            }
-        }
-    }
-    
+
     private func loadAnalytics() {
-        guard let userId = appState.currentUser?.id else { return }
-        
+        guard let userId = appState.currentUser?.id else {
+            channelReady = false
+            isLoadingAnalytics = false
+            return
+        }
         isLoadingAnalytics = true
         Task {
-            do {
-                let result = try await aiService.getCreatorAnalytics(creatorId: userId)
-                await MainActor.run {
-                    analytics = result
-                    isLoadingAnalytics = false
-                }
-            } catch {
-                print("⚠️ [AI Creator Studio] Analytics failed: \(error)")
-                await MainActor.run {
-                    isLoadingAnalytics = false
-                }
+            let videos = await VideoFirestoreService.shared.fetchVideosByCreator(creatorId: userId, limit: 100)
+            let subscribers = await MainActor.run { appState.currentUser?.subscriberCount ?? 0 }
+            let views = videos.reduce(0) { $0 + $1.viewCount }
+            let likes = videos.reduce(0) { $0 + $1.likeCount }
+            let comments = videos.reduce(0) { $0 + $1.commentCount }
+            await MainActor.run {
+                channelViews = views
+                channelLikes = likes
+                channelComments = comments
+                channelSubscribers = subscribers
+                channelReady = true
+                isLoadingAnalytics = false
             }
         }
     }
-    
-    private func loadAudienceInsights() {
-        guard let userId = appState.currentUser?.id else { return }
-        
-        isLoadingAudience = true
-        Task {
-            do {
-                let result = try await aiService.getAudienceInsights(creatorId: userId)
-                await MainActor.run {
-                    audienceInsights = result
-                    isLoadingAudience = false
-                }
-            } catch {
-                print("⚠️ [AI Creator Studio] Audience insights failed: \(error)")
-                await MainActor.run {
-                    isLoadingAudience = false
-                }
-            }
+
+    private var toolsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Tools")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundColor(AppTheme.Colors.textPrimary)
+
+            toolLink("Thumbnails", "photo", ThumbnailCreatorView())
+            toolLink("Repurpose to Flicks", "rectangle.portrait", VideoRepurposerView())
+            toolLink("Competitors", "person.2", CompetitorAnalyzerView())
+            toolLink("Voice dubbing", "waveform", VoiceCloneDubbingView())
         }
     }
-    
+
+    private func toolLink<Destination: View>(_ title: String, _ icon: String, _ destination: Destination) -> some View {
+        NavigationLink(destination: destination) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .frame(width: 28)
+                    .foregroundColor(AppTheme.Colors.primary)
+                Text(title)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(AppTheme.Colors.textPrimary)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(AppTheme.Colors.textSecondary)
+            }
+            .padding(16)
+            .background(AppTheme.Colors.surface, in: RoundedRectangle(cornerRadius: 12))
+        }
+        .accessibilityLabel(title)
+    }
+
     // MARK: - Helpers
     
     private func formatNumber(_ number: Int) -> String {

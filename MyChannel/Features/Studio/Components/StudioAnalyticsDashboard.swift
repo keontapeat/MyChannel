@@ -110,22 +110,8 @@ struct StudioAnalyticsDashboard: View {
     }
     
     private func loadMockData() {
-        // Hydrate with Phase 17 data
-        let now = Date()
-        viewerData = (0..<24).map { hour in
-            let date = Calendar.current.date(byAdding: .hour, value: -24 + hour, to: now)!
-            let viewers = Int.random(in: 100...5000)
-            return ViewerDataPoint(time: date, viewers: viewers)
-        }
-        
-        var currentRetention = 100.0
-        retentionData = (0...100).map { percentage in
-            if percentage > 0 {
-                // Decay
-                currentRetention *= Double.random(in: 0.95...0.99)
-            }
-            return RetentionPoint(percentage: percentage, retention: currentRetention)
-        }
+        viewerData = []
+        retentionData = []
     }
 }
 

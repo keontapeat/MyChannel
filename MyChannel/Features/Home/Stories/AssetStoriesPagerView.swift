@@ -24,11 +24,10 @@ struct StoryInsightsSnapshot {
 // Swipe down = dismiss. Long press = pause. Double-tap = like.
 
 struct AssetStoriesPagerView: View {
-    let allStories: [AssetStory]
-    let userGroups: [UserStoryGroup]
     let initialUserIndex: Int
     let onDismiss: () -> Void
 
+    @State private var liveUserGroups: [UserStoryGroup]
     @State private var userIndex: Int
     @State private var storyIndex: Int = 0
     @State private var progress: Double = 0
@@ -38,14 +37,19 @@ struct AssetStoriesPagerView: View {
     @State private var transitionDirection: Int = 0 // -1 left, 0 none, 1 right
 
     // UX
-    @State private var showHeart: Bool = false
+    @State private var showHeartBurst: Bool = false
     @State private var heartScale: CGFloat = 0.6
     @State private var headerVisible: Bool = true
+    @State private var isStoryLiked: Bool = false
 
     // Three-dot menu
     @State private var showStoryOptions: Bool = false
     @State private var showDeleteConfirm: Bool = false
+    @State private var showArchiveConfirm: Bool = false
     @State private var isDeletingStory: Bool = false
+    @State private var isArchivingStory: Bool = false
+    @State private var storyActionErrorMessage: String?
+    @State private var showStoryActionError: Bool = false
     @State private var showingReplyComposer: Bool = false
     @State private var replyText: String = ""
     @State private var showingReportSheet: Bool = false
@@ -73,8 +77,13 @@ struct AssetStoriesPagerView: View {
     @State private var sliderValue: Double = 0.5
     @State private var showSeenBySheet: Bool = false
     @State private var seenByViewers: [User] = []
+    @State private var seenByLikedUserIds: Set<String> = []
     @State private var isLoadingSeenBy: Bool = false
     @State private var archivedStories: [Story] = []
+    @State private var manuallyArchivedStoryIds: Set<String> = []
+    @State private var isStoryAudioMuted: Bool = false
+    @State private var musicPlayer: AVPlayer?
+    @State private var musicLoopObserver: NSObjectProtocol?
 
     @EnvironmentObject private var appState: AppState
 
@@ -87,12 +96,13 @@ struct AssetStoriesPagerView: View {
 
     // Legacy init (flat story list, single user)
     init(stories: [AssetStory], initialIndex: Int = 0, onDismiss: @escaping () -> Void) {
-        self.allStories = stories
-        self.userGroups = UserStoryGroup.group(from: stories)
+        let groups = UserStoryGroup.group(from: stories)
         self.initialUserIndex = 0
         self.onDismiss = onDismiss
+        _liveUserGroups = State(initialValue: groups)
         _userIndex = State(initialValue: 0)
-        _storyIndex = State(initialValue: min(max(0, initialIndex), max(stories.count - 1, 0)))
+        let safeStory = min(max(0, initialIndex), max(stories.count - 1, 0))
+        _storyIndex = State(initialValue: safeStory)
     }
 
     private func configurePlaybackForCurrentStory() {
@@ -132,6 +142,7 @@ struct AssetStoriesPagerView: View {
                 nextStory()
             }
 
+            player.isMuted = isStoryAudioMuted
             if !isPaused {
                 player.play()
             }
@@ -145,6 +156,83 @@ struct AssetStoriesPagerView: View {
         }
         currentPlayer?.pause()
         currentPlayer = nil
+        tearDownMusicPlayer()
+    }
+
+    private func tearDownMusicPlayer() {
+        if let observer = musicLoopObserver {
+            NotificationCenter.default.removeObserver(observer)
+            musicLoopObserver = nil
+        }
+        musicPlayer?.pause()
+        musicPlayer = nil
+    }
+
+    private var hasStoryAudio: Bool {
+        if case .video? = currentStory?.media { return true }
+        if let music = currentFullStory?.music, !music.previewURL.isEmpty { return true }
+        return false
+    }
+
+    private func applyStoryMuteState() {
+        currentPlayer?.isMuted = isStoryAudioMuted
+        musicPlayer?.isMuted = isStoryAudioMuted
+    }
+
+    private func toggleStoryMute() {
+        isStoryAudioMuted.toggle()
+        applyStoryMuteState()
+        HapticManager.shared.selection()
+    }
+
+    private func configureMusicPlayback(for story: Story?) {
+        tearDownMusicPlayer()
+        guard let music = story?.music,
+              !music.previewURL.isEmpty,
+              let url = URL(string: music.previewURL),
+              url.scheme == "https" || url.scheme == "http" else { return }
+
+        let player = AVPlayer(url: url)
+        player.actionAtItemEnd = .pause
+        player.isMuted = isStoryAudioMuted
+        musicPlayer = player
+
+        if let item = player.currentItem {
+            musicLoopObserver = NotificationCenter.default.addObserver(
+                forName: .AVPlayerItemDidPlayToEndTime,
+                object: item,
+                queue: .main
+            ) { [weak player] _ in
+                player?.seek(to: .zero)
+                player?.play()
+            }
+        }
+
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+
+        if !isPaused {
+            player.play()
+        }
+    }
+
+    private func syncPlaybackPauseState() {
+        if isPaused {
+            currentPlayer?.pause()
+            musicPlayer?.pause()
+        } else {
+            if case .video? = currentStory?.media {
+                currentPlayer?.play()
+            }
+            musicPlayer?.play()
+        }
+    }
+
+    private func syncLikeStateForCurrentStory() {
+        guard let storyId = currentStory?.stableStoryId else {
+            isStoryLiked = false
+            return
+        }
+        isStoryLiked = StoryActionService.shared.isLiked(storyId: storyId)
     }
 
     private func resolvedMediaURL(from resource: String) -> URL? {
@@ -169,18 +257,25 @@ struct AssetStoriesPagerView: View {
     }
 
     // Instagram-style init (grouped by user)
-    init(userGroups: [UserStoryGroup], initialUserIndex: Int = 0, onDismiss: @escaping () -> Void) {
-        self.allStories = userGroups.flatMap { $0.stories }
-        self.userGroups = userGroups
+    init(
+        userGroups: [UserStoryGroup],
+        initialUserIndex: Int = 0,
+        initialStoryIndex: Int = 0,
+        onDismiss: @escaping () -> Void
+    ) {
         let safeIdx = min(max(0, initialUserIndex), max(userGroups.count - 1, 0))
         self.initialUserIndex = safeIdx
         self.onDismiss = onDismiss
+        _liveUserGroups = State(initialValue: userGroups)
         _userIndex = State(initialValue: safeIdx)
+        let storiesInGroup = userGroups.indices.contains(safeIdx) ? userGroups[safeIdx].stories.count : 1
+        let safeStoryIdx = min(max(0, initialStoryIndex), max(storiesInGroup - 1, 0))
+        _storyIndex = State(initialValue: safeStoryIdx)
     }
 
     private var currentGroup: UserStoryGroup? {
-        guard userIndex >= 0 && userIndex < userGroups.count else { return nil }
-        return userGroups[userIndex]
+        guard userIndex >= 0 && userIndex < liveUserGroups.count else { return nil }
+        return liveUserGroups[userIndex]
     }
 
     private var currentStory: AssetStory? {
@@ -211,68 +306,42 @@ struct AssetStoriesPagerView: View {
                         ))
                 }
 
-                // Top overlays: progress + header
-                VStack(spacing: 12) {
-                    progressBars
-                        .padding(.horizontal, 10)
-
-                    header
-                        .padding(.horizontal, 12)
-                        .opacity(headerVisible ? 1 : 0)
-                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: headerVisible)
-                }
-                .padding(.top, 14)
-                .frame(maxHeight: .infinity, alignment: .top)
-                .background(
-                    LinearGradient(
-                        colors: [Color.black.opacity(0.85), Color.black.opacity(0.0)],
-                        startPoint: .top, endPoint: .bottom
-                    )
-                    .frame(height: 160)
-                    .ignoresSafeArea()
-                    .frame(maxHeight: .infinity, alignment: .top)
-                )
-
-                // Bottom gradient + actions
-                VStack(spacing: 0) {
-                    Spacer()
-                    bottomActions
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 28)
-                        .opacity(headerVisible ? 1 : 0)
-                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: headerVisible)
-                }
-                .background(
-                    LinearGradient(
-                        colors: [Color.black.opacity(0.0), Color.black.opacity(0.6)],
-                        startPoint: .top, endPoint: .bottom
-                    )
-                    .frame(height: 200)
-                    .ignoresSafeArea()
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-                )
-
-                // Invisible tap regions (prev/next) — Instagram: left = prev story, right = next story
-                HStack(spacing: 0) {
-                    Rectangle().fill(.clear)
-                        .contentShape(Rectangle())
-                        .onTapGesture { previousStory() }
-                    Rectangle().fill(.clear)
-                        .contentShape(Rectangle())
-                        .onTapGesture { nextStory() }
-                }
-                .allowsHitTesting(true)
-
-                // Double-tap like
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        Task {
-                            await toggleLike()
+                StoryViewerTouchSurface(
+                    topInset: 180,
+                    bottomInset: 170,
+                    onSingleTap: { point, size in
+                        if point.x < size.width * 0.33 {
+                            previousStory()
+                        } else if point.x > size.width * 0.66 {
+                            nextStory()
+                        }
+                    },
+                    onDoubleTap: { Task { await toggleLike() } },
+                    onLongPressChanged: { pressing in
+                        if pressing { pause() } else { resume() }
+                    },
+                    onDragChanged: { translation in
+                        dragOffset = translation
+                        headerVisible = false
+                    },
+                    onDragEnded: { translation in
+                        defer { dragOffset = .zero; headerVisible = true }
+                        if translation.height > 120 {
+                            HapticManager.shared.impact(style: .light)
+                            onDismiss()
+                            return
+                        }
+                        if translation.width < -80 {
+                            nextUser()
+                        } else if translation.width > 80 {
+                            previousUser()
                         }
                     }
+                )
+                .frame(width: geo.size.width, height: geo.size.height)
+                .zIndex(1)
 
-                // 📊 INTERACTIVE STICKERS (live, tappable) — above tap regions
+                // 📊 INTERACTIVE STICKERS (live, tappable) — above navigation taps
                 interactiveStickerOverlay(size: geo.size)
 
                 // Pause indicator
@@ -281,11 +350,12 @@ struct AssetStoriesPagerView: View {
                         .foregroundStyle(.white)
                         .padding(10)
                         .background(Color.black.opacity(0.35), in: Capsule())
+                        .allowsHitTesting(false)
                         .transition(.scale.combined(with: .opacity))
                 }
 
                 // Heart animation
-                if showHeart {
+                if showHeartBurst {
                     Image(systemName: "heart.fill")
                         .font(.system(size: 90))
                         .foregroundStyle(.red)
@@ -293,44 +363,55 @@ struct AssetStoriesPagerView: View {
                         .opacity(heartScale >= 1.0 ? 0.0 : 1.0)
                         .shadow(color: .black.opacity(0.4), radius: 10, x: 0, y: 4)
                         .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.7), value: heartScale)
+                        .allowsHitTesting(false)
                 }
             }
-            // Swipe gesture — Instagram: horizontal = next/prev USER, vertical down = dismiss
-            .gesture(
-                DragGesture()
-                    .onChanged { value in
-                        dragOffset = value.translation
-                        headerVisible = false
+            .overlay(alignment: .top) {
+                VStack(spacing: 12) {
+                    progressBars
+                        .padding(.horizontal, 10)
+                    header
+                        .padding(.horizontal, 12)
+                }
+                .padding(.top, 14)
+                .opacity(headerVisible ? 1 : 0)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: headerVisible)
+                .background(alignment: .top) {
+                    LinearGradient(
+                        colors: [Color.black.opacity(0.85), Color.black.opacity(0.0)],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                    .frame(height: 160)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                bottomActions
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 28)
+                    .opacity(headerVisible ? 1 : 0)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: headerVisible)
+                    .background(alignment: .bottom) {
+                        LinearGradient(
+                            colors: [Color.black.opacity(0.0), Color.black.opacity(0.6)],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                        .frame(height: 200)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
                     }
-                    .onEnded { value in
-                        defer { dragOffset = .zero; headerVisible = true }
-                        if value.translation.height > 120 {
-                            HapticManager.shared.impact(style: .light)
-                            onDismiss()
-                            return
-                        }
-                        // Swipe left/right = jump between USERS (Instagram cube transition)
-                        if value.translation.width < -80 {
-                            nextUser()
-                        } else if value.translation.width > 80 {
-                            previousUser()
-                        }
-                    }
-            )
+            }
             .offset(dragOffset)
             .scaleEffect(dragOffset.height > 0 ? max(0.85, 1 - dragOffset.height / 900) : 1)
             .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.85), value: dragOffset)
-            .onLongPressGesture(minimumDuration: 0.15) {
-                pause()
-            } onPressingChanged: { pressing in
-                if !pressing { resume() }
-            }
             .onAppear {
                 markCurrentStorySeen()
                 Task {
                     if let userId = appState.currentUser?.id {
                         await StoryActionService.shared.loadLikeState(userId: userId)
                     }
+                    await MainActor.run { syncLikeStateForCurrentStory() }
                 }
                 configurePlaybackForCurrentStory()
                 startTimer()
@@ -357,6 +438,23 @@ struct AssetStoriesPagerView: View {
         } message: {
             Text("This will permanently remove the story for everyone.")
         }
+        .alert("Archive this story?", isPresented: $showArchiveConfirm) {
+            Button("Archive") {
+                archiveCurrentStory()
+            }
+            Button("Cancel", role: .cancel) {
+                resume()
+            }
+        } message: {
+            Text("It will be removed from your live story but saved in your archive.")
+        }
+        .alert("Couldn’t update story", isPresented: $showStoryActionError) {
+            Button("OK", role: .cancel) {
+                resume()
+            }
+        } message: {
+            Text(storyActionErrorMessage ?? "Please try again.")
+        }
         .onChange(of: scenePhase) { newValue in
             switch newValue {
             case .active: resume()
@@ -367,6 +465,7 @@ struct AssetStoriesPagerView: View {
         .onChange(of: userIndex) { _ in
             configurePlaybackForCurrentStory()
             currentFullStory = nil
+            syncLikeStateForCurrentStory()
             Task { await loadFullStoryForCurrent() }
             if let storyId = currentStory?.stableStoryId {
                 Task { await StoryViewTracker.shared.startTracking(storyId: storyId) }
@@ -375,6 +474,7 @@ struct AssetStoriesPagerView: View {
         .onChange(of: storyIndex) { _ in
             configurePlaybackForCurrentStory()
             currentFullStory = nil
+            syncLikeStateForCurrentStory()
             Task { await loadFullStoryForCurrent() }
             if let storyId = currentStory?.stableStoryId {
                 Task { await StoryViewTracker.shared.startTracking(storyId: storyId) }
@@ -410,12 +510,20 @@ struct AssetStoriesPagerView: View {
         .sheet(isPresented: $showingArchiveSheet, onDismiss: {
             resume()
         }) {
-            StoryArchiveView(stories: archivedStories) { story in
-                highlightTitle = "Favorites"
-                Task {
-                    await StoryHighlightsService.shared.addStoryToHighlight(story: story, title: highlightTitle)
+            StoryArchiveView(
+                stories: archivedStories,
+                manuallyArchivedStoryIds: manuallyArchivedStoryIds,
+                onAddToHighlight: { story in
+                    highlightTitle = "Favorites"
+                    Task {
+                        await StoryHighlightsService.shared.addStoryToHighlight(story: story, title: highlightTitle)
+                        HapticManager.shared.notification(type: .success)
+                    }
+                },
+                onDelete: { story in
+                    try await deleteArchivedStoryPermanently(story)
                 }
-            }
+            )
         }
         .sheet(isPresented: $showingReplyComposer) {
             VStack(spacing: 16) {
@@ -495,7 +603,7 @@ struct AssetStoriesPagerView: View {
         .sheet(isPresented: $showSeenBySheet, onDismiss: { resume() }) {
             StorySeenBySheet(
                 viewers: seenByViewers,
-                likedUserIds: [],
+                likedUserIds: seenByLikedUserIds,
                 isLoading: isLoadingSeenBy,
                 onTapViewer: { user in
                     showSeenBySheet = false
@@ -610,10 +718,32 @@ struct AssetStoriesPagerView: View {
                             .frame(width: fillWidth(for: i, totalWidth: barGeo.size.width))
                             .animation(reduceMotion ? nil : .linear(duration: 0.05), value: progress)
                     }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        jumpToStory(at: i)
+                    }
                 }
                 .frame(height: 2.5)
             }
         }
+    }
+
+    private func jumpToStory(at index: Int) {
+        guard index >= 0, index < storiesInCurrentGroup else { return }
+        if index == storyIndex {
+            resetProgress()
+            return
+        }
+        transitionDirection = index > storyIndex ? 1 : -1
+        markCurrentStorySeen()
+        if reduceMotion {
+            storyIndex = index
+        } else {
+            withAnimation(.easeInOut(duration: 0.2)) { storyIndex = index }
+        }
+        syncLikeStateForCurrentStory()
+        resetProgress()
+        HapticManager.shared.selection()
     }
 
     private var header: some View {
@@ -632,7 +762,7 @@ struct AssetStoriesPagerView: View {
                         .foregroundStyle(.white)
                         .font(.system(size: 14, weight: .semibold))
                         .lineLimit(1)
-                    Text("14h")
+                    Text((currentStory?.createdAt ?? Date()).storyHeaderTimeDisplay)
                         .foregroundStyle(.white.opacity(0.7))
                         .font(.system(size: 14, weight: .medium))
                 }
@@ -644,6 +774,19 @@ struct AssetStoriesPagerView: View {
             }
             Spacer()
             HStack(spacing: 16) {
+                if hasStoryAudio {
+                    Button {
+                        toggleStoryMute()
+                    } label: {
+                        Image(systemName: isStoryAudioMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.3), radius: 2)
+                    }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel(isStoryAudioMuted ? "Unmute story" : "Mute story")
+                }
+
                 if currentStory?.creatorId == appState.currentUser?.id {
                     Button {
                         pause()
@@ -656,6 +799,7 @@ struct AssetStoriesPagerView: View {
                             .font(.system(size: 20, weight: .semibold))
                             .foregroundStyle(.white)
                             .shadow(color: .black.opacity(0.3), radius: 2)
+                            .frame(minWidth: 44, minHeight: 44)
                     }
                 }
 
@@ -668,6 +812,7 @@ struct AssetStoriesPagerView: View {
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.3), radius: 2)
+                        .frame(minWidth: 44, minHeight: 44)
                 }
                 .confirmationDialog("", isPresented: $showStoryOptions, titleVisibility: .hidden) {
                     let isOwner = currentStory?.creatorId == appState.currentUser?.id
@@ -686,7 +831,8 @@ struct AssetStoriesPagerView: View {
                             showDeleteConfirm = true
                         }
                         Button("Archive Story") {
-                            archiveCurrentStory()
+                            pause()
+                            showArchiveConfirm = true
                         }
                     }
                     Button("Save to Photos") {
@@ -708,6 +854,7 @@ struct AssetStoriesPagerView: View {
                         .font(.system(size: 24, weight: .semibold))
                         .foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.3), radius: 2)
+                        .frame(minWidth: 44, minHeight: 44)
                 }
             }
         }
@@ -784,9 +931,9 @@ struct AssetStoriesPagerView: View {
                     await toggleLike()
                 }
             } label: {
-                Image(systemName: showHeart ? "heart.fill" : "heart")
+                Image(systemName: isStoryLiked ? "heart.fill" : "heart")
                     .font(.system(size: 24, weight: .regular))
-                    .foregroundStyle(showHeart ? .red : .white)
+                    .foregroundStyle(isStoryLiked ? .red : .white)
                     .shadow(color: .black.opacity(0.3), radius: 2)
             }
 
@@ -862,23 +1009,21 @@ struct AssetStoriesPagerView: View {
     }
 
     private func pause() {
-        currentPlayer?.pause()
         if reduceMotion {
             isPaused = true
         } else {
             withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { isPaused = true }
         }
+        syncPlaybackPauseState()
     }
 
     private func resume() {
-        if case .video? = currentStory?.media {
-            currentPlayer?.play()
-        }
         if reduceMotion {
             isPaused = false
         } else {
             withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { isPaused = false }
         }
+        syncPlaybackPauseState()
     }
 
     // MARK: - Navigation (Instagram logic)
@@ -925,7 +1070,7 @@ struct AssetStoriesPagerView: View {
     /// Swipe left / auto-advance → next user
     private func nextUser() {
         markCurrentUserSeen()
-        if userIndex < userGroups.count - 1 {
+        if userIndex < liveUserGroups.count - 1 {
             transitionDirection = 1
             if reduceMotion {
                 userIndex += 1
@@ -1015,7 +1160,9 @@ struct AssetStoriesPagerView: View {
                     .position(x: link.x * size.width, y: link.y * size.height)
                 }
             }
-            .allowsHitTesting(true)
+            .allowsHitTesting(
+                !story.polls.isEmpty || !story.stickers.isEmpty || !story.links.isEmpty
+            )
         }
     }
 
@@ -1082,6 +1229,9 @@ struct AssetStoriesPagerView: View {
         if let cached = loadedStoryCache[storyId] {
             currentFullStory = cached
             await preloadMyInteractions(story: cached)
+            await MainActor.run {
+                configureMusicPlayback(for: cached)
+            }
             return
         }
         #if canImport(FirebaseFirestore)
@@ -1092,6 +1242,9 @@ struct AssetStoriesPagerView: View {
                 if currentStory?.originalStoryId == storyId {
                     currentFullStory = story
                     await preloadMyInteractions(story: story)
+                    await MainActor.run {
+                        configureMusicPlayback(for: story)
+                    }
                 }
             }
         } catch {
@@ -1162,20 +1315,20 @@ struct AssetStoriesPagerView: View {
     // MARK: - UX helpers
     private func likeBurst() {
         HapticManager.shared.impact(style: .soft)
-        showHeart = true
+        showHeartBurst = true
         heartScale = 0.6
         if reduceMotion {
             heartScale = 1.25
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 400_000_000)
-                showHeart = false
+                showHeartBurst = false
                 heartScale = 0.6
             }
         } else {
             withAnimation(.spring(response: 0.35, dampingFraction: 0.65)) { heartScale = 1.25 }
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 600_000_000)
-                showHeart = false
+                showHeartBurst = false
                 heartScale = 0.6
             }
         }
@@ -1188,10 +1341,11 @@ struct AssetStoriesPagerView: View {
         isLikingStory = true
         let didLike = await StoryActionService.shared.toggleLike(storyId: story.stableStoryId, creatorId: story.creatorId, userId: userId)
         await MainActor.run {
+            isStoryLiked = didLike
             if didLike {
                 likeBurst()
             } else {
-                showHeart = false
+                showHeartBurst = false
                 heartScale = 0.6
                 HapticManager.shared.selection()
             }
@@ -1306,19 +1460,36 @@ struct AssetStoriesPagerView: View {
 
     private func loadArchivedStories() async {
         guard let creatorId = appState.currentUser?.id else { return }
-        if let stories = try? await DatabaseService.shared.fetchStoriesByCreator(creatorId: creatorId, includeExpired: true) {
+        do {
+            let page = try await DatabaseService.shared.fetchCreatorStoryArchive(creatorId: creatorId)
             await MainActor.run {
-                archivedStories = stories.filter { $0.isExpired }
+                archivedStories = page.stories
+                manuallyArchivedStoryIds = page.manuallyArchivedIds
+            }
+        } catch {
+            await MainActor.run {
+                archivedStories = []
+                manuallyArchivedStoryIds = []
+                storyActionErrorMessage = error.localizedDescription
+                showStoryActionError = true
             }
         }
+    }
+
+    private func deleteArchivedStoryPermanently(_ story: Story) async throws {
+        try await DatabaseService.shared.deleteStory(id: story.id)
+        await loadArchivedStories()
+        notifyStoriesChanged()
     }
 
     // MARK: - Seen By (owner)
 
     private func loadSeenBy() async {
         guard let story = currentStory else { return }
-        await MainActor.run { isLoadingSeenBy = true; seenByViewers = [] }
+        await MainActor.run { isLoadingSeenBy = true; seenByViewers = []; seenByLikedUserIds = [] }
+        async let likerIdsTask = StoryActionService.shared.fetchLikerUserIds(storyId: story.stableStoryId)
         let viewerIds = await StoryViewTracker.shared.getViewers(for: story.stableStoryId)
+        let likerIds = await likerIdsTask
         let myId = appState.currentUser?.id
         let filtered = viewerIds.filter { $0 != myId }
         let users: [User] = await withTaskGroup(of: User?.self) { group in
@@ -1331,6 +1502,7 @@ struct AssetStoriesPagerView: View {
         }
         await MainActor.run {
             seenByViewers = users
+            seenByLikedUserIds = likerIds
             isLoadingSeenBy = false
         }
     }
@@ -1350,18 +1522,14 @@ struct AssetStoriesPagerView: View {
                 HapticManager.shared.notification(type: .success)
                 await MainActor.run {
                     isDeletingStory = false
-                    // Advance to next or dismiss if no more stories
-                    let groupCount = storiesInCurrentGroup
-                    if groupCount > 1 && storyIndex < groupCount - 1 {
-                        nextStory()
-                    } else {
-                        onDismiss()
-                    }
+                    removeStoryFromLiveGroups(stableStoryId: story.stableStoryId)
+                    notifyStoriesChanged()
                 }
             } catch {
                 await MainActor.run {
                     isDeletingStory = false
-                    resume()
+                    storyActionErrorMessage = error.localizedDescription
+                    showStoryActionError = true
                     print("❌ [Stories] Delete failed: \(error.localizedDescription)")
                 }
             }
@@ -1373,13 +1541,70 @@ struct AssetStoriesPagerView: View {
             resume()
             return
         }
+        guard !isArchivingStory else { return }
+        isArchivingStory = true
+        stopTimer()
         Task {
-            try? await DatabaseService.shared.archiveStory(id: storyId)
-            await MainActor.run {
+            do {
+                try await DatabaseService.shared.archiveStory(id: storyId)
                 HapticManager.shared.notification(type: .success)
-                nextStory()
+                await MainActor.run {
+                    isArchivingStory = false
+                    removeStoryFromLiveGroups(stableStoryId: story.stableStoryId)
+                    notifyStoriesChanged()
+                }
+            } catch {
+                await MainActor.run {
+                    isArchivingStory = false
+                    storyActionErrorMessage = error.localizedDescription
+                    showStoryActionError = true
+                    print("❌ [Stories] Archive failed: \(error.localizedDescription)")
+                }
             }
         }
+    }
+
+    @MainActor
+    private func removeStoryFromLiveGroups(stableStoryId: String) {
+        guard userIndex >= 0, userIndex < liveUserGroups.count else {
+            onDismiss()
+            return
+        }
+
+        let removedIndex = storyIndex
+        var groups = liveUserGroups
+        let group = groups[userIndex]
+
+        if let updatedGroup = group.removingStory(stableStoryId: stableStoryId) {
+            groups[userIndex] = updatedGroup
+            liveUserGroups = groups
+            storyIndex = min(removedIndex, max(0, updatedGroup.stories.count - 1))
+        } else {
+            groups.remove(at: userIndex)
+            liveUserGroups = groups
+            guard !groups.isEmpty else {
+                onDismiss()
+                return
+            }
+            if userIndex >= groups.count {
+                userIndex = groups.count - 1
+            }
+            storyIndex = min(removedIndex, max(0, groups[userIndex].stories.count - 1))
+        }
+
+        StoryViewTracker.shared.stopTracking()
+        markCurrentStorySeen()
+        syncLikeStateForCurrentStory()
+        configurePlaybackForCurrentStory()
+        resetProgress()
+        Task { await loadFullStoryForCurrent() }
+        if let storyId = currentStory?.stableStoryId {
+            Task { await StoryViewTracker.shared.startTracking(storyId: storyId) }
+        }
+    }
+
+    private func notifyStoriesChanged() {
+        NotificationCenter.default.post(name: .storiesDidChange, object: nil)
     }
 
     private func saveCurrentStoryToPhotos() {

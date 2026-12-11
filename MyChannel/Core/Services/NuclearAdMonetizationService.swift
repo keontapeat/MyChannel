@@ -542,7 +542,7 @@ final class NuclearAdMonetizationService: ObservableObject {
                     todayEarnings: 0,
                     thisMonthEarnings: 0,
                     lifetimeImpressions: 0,
-                    averageCPM: 15.0
+                    averageCPM: 0
                 )
             }
             
@@ -554,7 +554,7 @@ final class NuclearAdMonetizationService: ObservableObject {
                 todayEarnings: data["todayEarnings"] as? Double ?? 0,
                 thisMonthEarnings: data["thisMonthEarnings"] as? Double ?? 0,
                 lifetimeImpressions: data["impressionsToday"] as? Int ?? 0,
-                averageCPM: data["averageCPM"] as? Double ?? 15.0
+                averageCPM: data["averageCPM"] as? Double ?? 0
             )
             
         } catch {

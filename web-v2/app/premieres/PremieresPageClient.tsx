@@ -59,8 +59,9 @@ function PremiereCard({ premiere, onReminder }: {
   premiere: Premiere;
   onReminder: (id: string, set: boolean) => void;
 }) {
-  const isPast = premiere.scheduledAt.getTime() < Date.now();
-  const isImminent = !isPast && premiere.scheduledAt.getTime() - Date.now() < 600000; // < 10 min
+  const now = Date.now();
+  const isPast = premiere.scheduledAt.getTime() < now;
+  const isImminent = !isPast && premiere.scheduledAt.getTime() - now < 600000; // < 10 min
 
   return (
     <div className="bg-[rgb(var(--color-surface))] rounded-2xl border border-[rgb(var(--color-border))] overflow-hidden">

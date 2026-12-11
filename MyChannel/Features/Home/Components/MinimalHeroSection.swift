@@ -26,9 +26,7 @@ struct MinimalHeroSection: View {
     private var isCompact: Bool { horizontalSizeClass == .compact }
     
     private var isAdmin: Bool {
-        guard let email = appState.currentUser?.email else { return false }
-        return email.lowercased() == "keontapeat@mychannel.live" || 
-               email.lowercased() == "keontapeat@gmail.com"
+        AppConfig.Roles.isAppOwner(email: appState.currentUser?.email)
     }
 
     var body: some View {

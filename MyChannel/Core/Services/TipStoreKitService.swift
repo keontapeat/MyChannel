@@ -4,7 +4,7 @@
 //
 //  Apple IAP-compliant tipping system (Guideline 3.1.1).
 //  Viewers purchase tip credits via IAP, then send them to creators.
-//  Platform takes 30% (Apple) + 10% (MyChannel) = 40% total; creator gets 60%.
+//  Apple keeps 30% of the sticker price. The creator keeps 90% of what Apple pays MyChannel.
 //
 
 import Foundation
@@ -86,6 +86,7 @@ final class TipStoreKitService: NSObject, ObservableObject {
             // Send tip to backend (credits the creator's ledger)
             try await sendTipToBackend(
                 transaction: transaction,
+                product: product,
                 creatorId: creatorId,
                 message: message
             )
@@ -153,21 +154,19 @@ final class TipStoreKitService: NSObject, ObservableObject {
     
     // MARK: - Backend Integration
     
-    private func sendTipToBackend(transaction: StoreKit.Transaction, creatorId: String, message: String?) async throws {
+    private func sendTipToBackend(transaction: StoreKit.Transaction, product: Product, creatorId: String, message: String?) async throws {
         guard let appState = AppState.shared.currentUser else {
             throw TipStoreError.notSignedIn
         }
         
-        // Extract credits from product ID
         guard let productID = TipProductID(rawValue: transaction.productID) else {
             throw TipStoreError.invalidProduct
         }
         let credits = productID.credits
-        
-        // Apple takes 30%, MyChannel takes 10% of the remaining 70% = 7% total
-        // Creator gets 63% of the original purchase price
-        let creatorSharePercentage = 0.63
-        let amountCents = Int(Double(credits) * 100.0 * creatorSharePercentage)
+        let grossCents = MoneyMath.cents(fromDollars: NSDecimalNumber(decimal: product.price).doubleValue)
+        let appleCents = MoneyMath.platformFeeCents(grossCents: grossCents, feePercent: MoneyMath.appleFeePercent)
+        let creatorCents = MoneyMath.creatorShareAfterAppleCents(grossCents: grossCents)
+        let platformCents = max(0, grossCents - appleCents - creatorCents)
         
         struct TipRequest: Codable {
             let fromUserId: String
@@ -178,17 +177,25 @@ final class TipStoreKitService: NSObject, ObservableObject {
             let transactionId: String
             let productId: String
             let credits: Int
+            let grossAmountCents: Int
+            let appleFeeCents: Int
+            let platformFeeCents: Int
+            let creatorShareCents: Int
         }
         
         let request = TipRequest(
             fromUserId: appState.id,
             toUserId: creatorId,
-            amount: amountCents,
+            amount: creatorCents,
             currency: "usd",
             message: message,
             transactionId: String(transaction.id),
             productId: transaction.productID,
-            credits: credits
+            credits: credits,
+            grossAmountCents: grossCents,
+            appleFeeCents: appleCents,
+            platformFeeCents: platformCents,
+            creatorShareCents: creatorCents
         )
         
         let _: MessageResponse = try await NetworkService.shared.post(

@@ -248,6 +248,7 @@ private struct VideoSearchResultRow: View {
                 }
                 .frame(width: 120, height: 68)
                 .cornerRadius(AppTheme.CornerRadius.sm)
+                .youtubeDownloadBadge(videoId: result.video.id)
                 
                 // Content
                 VStack(alignment: .leading, spacing: 4) {
@@ -292,6 +293,7 @@ private struct VideoSearchResultRow: View {
             .padding(.vertical, 12)
         }
         .buttonStyle(PlainButtonStyle())
+        .youtubeDownloadMenu(for: result.video)
     }
 }
 
@@ -316,6 +318,7 @@ private struct VideoSearchResultCard: View {
                         )
                 }
                 .cornerRadius(AppTheme.CornerRadius.sm)
+                .youtubeDownloadBadge(videoId: result.video.id)
                 
                 // Content
                 VStack(alignment: .leading, spacing: 4) {
@@ -335,6 +338,7 @@ private struct VideoSearchResultCard: View {
             }
         }
         .buttonStyle(PlainButtonStyle())
+        .youtubeDownloadMenu(for: result.video)
     }
 }
 

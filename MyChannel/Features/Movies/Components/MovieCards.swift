@@ -8,6 +8,8 @@ struct HuluMovieCard: View {
     let onTap: () -> Void
     var onToggleList: (() -> Void)? = nil
 
+    @ObservedObject private var publicDomainPlayback = PublicDomainAutoplay.shared
+
     private let cardWidth: CGFloat = 130
     private let posterHeight: CGFloat = 195
 
@@ -21,8 +23,7 @@ struct HuluMovieCard: View {
                             image
                                 .resizable()
                                 .scaledToFill()
-                                .frame(width: cardWidth, height: posterHeight)
-                                .clipped()
+                                .thumbnailCrop(width: cardWidth, height: posterHeight, cornerRadius: 12)
                         },
                         placeholder: {
                             Rectangle()
@@ -48,6 +49,14 @@ struct HuluMovieCard: View {
 
                     Menu {
                         Button(action: onTap) { Label("Watch Now", systemImage: "play.fill") }
+                        if movie.id.hasPrefix("ia-pd-"), publicDomainPlayback.finishedIDs.contains(movie.id) {
+                            Button {
+                                HapticManager.shared.impact(style: .light)
+                                publicDomainPlayback.markUnfinished(movie.id)
+                            } label: {
+                                Label("Mark as unwatched", systemImage: "arrow.counterclockwise")
+                            }
+                        }
                         if let onToggleList {
                             Button(action: onToggleList) {
                                 Label(isInMyList ? "Remove from My List" : "Add to My List",
@@ -66,6 +75,18 @@ struct HuluMovieCard: View {
                             .clipShape(Circle())
                     }
                     .padding(7)
+
+                    if movie.id.hasPrefix("ia-pd-"), publicDomainPlayback.finishedIDs.contains(movie.id) {
+                        Text("Watched")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(.black)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Color.white, in: Capsule())
+                            .padding(7)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                            .accessibilityLabel("Watched")
+                    }
 
                     if isInMyList {
                         Image(systemName: "checkmark.circle.fill")
@@ -87,14 +108,25 @@ struct HuluMovieCard: View {
                     .frame(width: cardWidth, alignment: .leading)
 
                 HStack(spacing: 4) {
-                    Image(systemName: "star.fill")
-                        .font(.system(size: 9))
-                        .foregroundColor(.yellow)
-                    Text(String(format: "%.1f", movie.imdbRating))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.white.opacity(0.7))
+                    if movie.id.hasPrefix("ia-pd-") {
+                        Text(ArchivePublicDomainService.captionURL(for: movie.id) == nil ? "Full film" : "Full film · CC")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.7))
+                    } else {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 9))
+                            .foregroundColor(.yellow)
+                        Text(String(format: "%.1f", movie.imdbRating))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(.white.opacity(0.7))
+                    }
                     if movie.year > 0 {
                         Text("• \(String(movie.year))")
+                            .font(.system(size: 11))
+                            .foregroundColor(.white.opacity(0.45))
+                    }
+                    if movie.id.hasPrefix("ia-pd-"), movie.runtime > 0 {
+                        Text("• \(movie.formattedRuntime)")
                             .font(.system(size: 11))
                             .foregroundColor(.white.opacity(0.45))
                     }
@@ -121,9 +153,10 @@ struct ContinueWatchingMovieCard: View {
                     MultiSourceAsyncImage(
                         urls: backdropCandidates,
                         content: { image in
-                            image.resizable().scaledToFill()
-                                .frame(width: cardWidth, height: cardHeight)
-                                .clipped()
+                            image
+                                .resizable()
+                                .scaledToFill()
+                                .thumbnailCrop(width: cardWidth, height: cardHeight, cornerRadius: 12)
                         },
                         placeholder: {
                             Rectangle()
@@ -199,7 +232,10 @@ struct FeaturedMovieHeroCard: View {
             MultiSourceAsyncImage(
                 urls: heroCandidates,
                 content: { image in
-                    image.resizable().scaledToFill()
+                    image
+                        .resizable()
+                        .scaledToFill()
+                        .thumbnailOverscan()
                 },
                 placeholder: {
                     LinearGradient(

@@ -99,12 +99,19 @@ final class VirtualGiftsService: ObservableObject {
                 let contextId: String
                 let message: String?
                 let storeKitTxId: String
+                let grossAmountCents: Int
+                let creatorShareCents: Int
+                let appleFeeCents: Int
+                let platformFeeCents: Int
             }
             struct Raw: Decodable {
                 let ok: Bool?
                 let creator_split_usd: Double?
                 let message: String?
             }
+            let grossCents = MoneyMath.cents(fromDollars: NSDecimalNumber(decimal: product.price).doubleValue)
+            let appleCents = MoneyMath.platformFeeCents(grossCents: grossCents, feePercent: MoneyMath.appleFeePercent)
+            let creatorCents = MoneyMath.creatorShareAfterAppleCents(grossCents: grossCents)
             let raw: Raw = try await CloudRunAgentRouter.post(
                 .virtualGifts,
                 path: "/predict",
@@ -115,8 +122,19 @@ final class VirtualGiftsService: ObservableObject {
                     creatorId: creatorId,
                     contextId: contextId,
                     message: message,
-                    storeKitTxId: String(tx.id)
+                    storeKitTxId: String(tx.id),
+                    grossAmountCents: grossCents,
+                    creatorShareCents: creatorCents,
+                    appleFeeCents: appleCents,
+                    platformFeeCents: max(0, grossCents - appleCents - creatorCents)
                 )
+            )
+            try? await CreatorPayoutService.shared.recordSettlement(
+                creatorId: creatorId,
+                videoId: contextId,
+                source: .virtualGift,
+                grossCents: grossCents,
+                detail: gift.rawValue
             )
             return GiftSendResult(
                 ok: raw.ok ?? true,

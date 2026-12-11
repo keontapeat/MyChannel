@@ -68,33 +68,71 @@ final class CreatorCRMService: ObservableObject {
         let snap = try await Firestore.firestore()
             .collection("audience_segments").whereField("creatorUid", isEqualTo: creatorUid)
             .order(by: "createdAt", descending: true).getDocuments()
-        segments = snap.documents.compactMap { doc in
-            try? doc.data(as: CRMAudienceSegment.self)
+        segments = snap.documents.map { doc in
+            let d = doc.data()
+            return CRMAudienceSegment(
+                id: doc.documentID,
+                creatorUid: d["creatorUid"] as? String ?? creatorUid,
+                name: d["name"] as? String ?? "Segment",
+                criteria: (d["criteria"] as? [[String: Any]] ?? []).compactMap { item in
+                    guard let field = item["field"] as? String else { return nil }
+                    return SegmentCriterion(field: field, op: item["op"] as? String ?? "==", value: item["value"] as? String ?? "")
+                },
+                memberCount: d["memberCount"] as? Int ?? 0,
+                churnRisk: d["churnRisk"] as? Double ?? 0,
+                createdAt: (d["createdAt"] as? Timestamp)?.dateValue() ?? Date()
+            )
         }
         #endif
     }
 
-    func createSegment(creatorUid: String, name: String, criteria: [SegmentCriterion]) async throws -> String {
+    func createSegment(creatorUid: String, name: String, criteria: [SegmentCriterion], recordedCount: Int? = nil) async throws -> String {
         guard AppConfig.Features.enableCreatorCRM else { return "" }
-        struct CritPayload: Encodable { let field: String; let op: String; let value: String }
-        struct Request: Encodable { let task: String; let creatorUid: String; let criteria: [CritPayload] }
-        struct Raw: Decodable { let member_count: Int?; let churn_risk: Double? }
-        let r: Raw = try await CloudRunAgentRouter.post(
-            .audienceSegmentation, path: "/predict",
-            body: Request(task: "build_segment", creatorUid: creatorUid,
-                         criteria: criteria.map { CritPayload(field: $0.field, op: $0.op, value: $0.value) })
-        )
+        var memberCount = recordedCount ?? 0
+        var churnRisk = 0.0
+        if recordedCount == nil {
+            struct CritPayload: Encodable { let field: String; let op: String; let value: String }
+            struct Request: Encodable { let task: String; let creatorUid: String; let criteria: [CritPayload] }
+            struct Raw: Decodable { let member_count: Int?; let churn_risk: Double? }
+            if let r: Raw = try? await CloudRunAgentRouter.post(
+                .audienceSegmentation, path: "/predict",
+                body: Request(task: "build_segment", creatorUid: creatorUid,
+                             criteria: criteria.map { CritPayload(field: $0.field, op: $0.op, value: $0.value) })
+            ) {
+                memberCount = r.member_count ?? 0
+                churnRisk = r.churn_risk ?? 0
+            }
+        }
         #if canImport(FirebaseFirestore)
         let ref = Firestore.firestore().collection("audience_segments").document()
         try await ref.setData([
             "creatorUid": creatorUid, "name": name,
             "criteria": criteria.map { ["field": $0.field, "op": $0.op, "value": $0.value] },
-            "memberCount": r.member_count ?? 0, "churnRisk": r.churn_risk ?? 0,
+            "memberCount": memberCount, "churnRisk": churnRisk,
             "createdAt": FieldValue.serverTimestamp()
         ])
         return ref.documentID
         #else
         return ""
+        #endif
+    }
+
+    func refreshRecordedCounts(creatorUid: String, subscriberCount: Int, videoCount: Int) async {
+        guard AppConfig.Features.enableCreatorCRM else { return }
+        #if canImport(FirebaseFirestore)
+        let db = Firestore.firestore()
+        for segment in segments {
+            let field = segment.criteria.first?.field
+            let next: Int?
+            switch field {
+            case "subscriberCount": next = subscriberCount
+            case "videoCount": next = videoCount
+            default: next = nil
+            }
+            guard let next, next != segment.memberCount else { continue }
+            try? await db.collection("audience_segments").document(segment.id)
+                .updateData(["memberCount": next])
+        }
         #endif
     }
 

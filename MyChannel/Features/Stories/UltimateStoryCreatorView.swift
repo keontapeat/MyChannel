@@ -453,6 +453,14 @@ struct UltimateStoryCreatorView: View {
                 .padding(.horizontal, 20)
             }
             
+            if viewModel.hasMedia {
+                HStack {
+                    StoryAudienceBar(audience: $viewModel.publishAudience)
+                    Spacer()
+                }
+                .padding(.horizontal, 20)
+            }
+
             // 🎬 MAIN ACTION CONTROLS
             HStack(spacing: 20) {
                 // Photo library

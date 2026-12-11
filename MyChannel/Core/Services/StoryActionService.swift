@@ -93,6 +93,16 @@ final class StoryActionService: ObservableObject {
             "status": "sent"
         ]
         try await db.collection("story_replies").addDocument(data: replyData)
+
+        let storySnap = try? await db.collection("stories").document(storyId).getDocument()
+        let mediaURL = storySnap?.data()?["mediaURL"] as? String
+        await StoryDMService.shared.sendStoryReply(
+            senderId: userId,
+            creatorId: creatorId,
+            text: trimmed,
+            storyId: storyId,
+            storyMediaURL: mediaURL
+        )
         #endif
     }
 
@@ -116,6 +126,25 @@ final class StoryActionService: ObservableObject {
         } catch {
             print("🚨 [StoryActionService] Failed to track story share: \(error.localizedDescription)")
         }
+        #endif
+    }
+
+    /// User IDs who liked this story (`stories/{storyId}/likes/{userId}`).
+    func fetchLikerUserIds(storyId: String) async -> Set<String> {
+        #if canImport(FirebaseFirestore)
+        do {
+            let snapshot = try await Firestore.firestore()
+                .collection("stories")
+                .document(storyId)
+                .collection("likes")
+                .getDocuments()
+            return Set(snapshot.documents.map(\.documentID))
+        } catch {
+            print("🚨 [StoryActionService] Failed to load story likers: \(error.localizedDescription)")
+            return []
+        }
+        #else
+        return []
         #endif
     }
 }

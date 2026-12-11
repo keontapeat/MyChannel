@@ -182,11 +182,7 @@ final class FirebaseAppDelegate: NSObject, UIApplicationDelegate {
             await ChannelBoostService.shared.logInstall(platform: "ios", locale: locale, source: "app", campaign: nil, referral: nil)
         }
 
-        // 💰 Initialize Google Mobile Ads SDK for REAL ad revenue!
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_000_000_000) // 1s delay
-            AdMobManager.shared.initialize()
-        }
+        // 💰 AdMob initializes after ATT resolves (TrackingTransparencyService + MyChannelApp).
 
         // 🛡️ Start Platform Monitor Service — 24/7 fraud + content scanning
         Task { @MainActor in

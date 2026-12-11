@@ -87,7 +87,7 @@ struct ArtistTrackCard: View {
 
                 Text(track.genre)
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundColor(Color(red: 0.88, green: 0.15, blue: 0.25))
+                    .foregroundColor(AppTheme.Colors.primary)
                     .lineLimit(1)
             }
 

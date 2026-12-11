@@ -8,6 +8,9 @@
 import SwiftUI
 
 struct LiveStreamsView: View {
+    /// Supplied when the view is presented modally so the user always has a way out.
+    var onClose: (() -> Void)? = nil
+
     @ObservedObject private var liveManager = LiveStreamManager.shared
     @State private var selectedStream: FirestoreLiveStream?
 
@@ -28,6 +31,8 @@ struct LiveStreamsView: View {
                             .foregroundColor(AppTheme.Colors.textTertiary)
                     }
                     .frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("No live streams are active right now")
                 } else {
                     LazyVStack(spacing: 16) {
                         ForEach(liveManager.activeStreams) { stream in
@@ -41,9 +46,25 @@ struct LiveStreamsView: View {
                     .padding(.vertical)
                 }
             }
-            .background(AppTheme.Colors.background)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(AppTheme.Colors.background.ignoresSafeArea())
             .navigationTitle("Live Streams")
             .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                if let onClose {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button {
+                            HapticManager.shared.impact(style: .light)
+                            onClose()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 16, weight: .semibold))
+                                .frame(width: 44, height: 44, alignment: .leading)
+                        }
+                        .accessibilityLabel("Close live streams")
+                    }
+                }
+            }
             .onAppear {
                 liveManager.startListening()
             }
@@ -51,6 +72,7 @@ struct LiveStreamsView: View {
                 LiveViewerView(stream: stream)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

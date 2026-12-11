@@ -14,6 +14,8 @@ struct VideoDetailMetaView: View {
     // MARK: - Properties
     let video: Video
     var supportsOfflineDownload: Bool = false
+    /// Authorized/session video used for the actual download URL (metadata URL is often empty).
+    var downloadSourceVideo: Video? = nil
     @Binding var isSubscribed: Bool
     @Binding var isWatchLater: Bool
     @Binding var isLiked: Bool
@@ -33,6 +35,7 @@ struct VideoDetailMetaView: View {
     var onSelectRelated: ((Video) -> Void)? = nil
     // 🔥 YOUTUBE PARITY: Show transcript button inside description section
     var onShowTranscript: (() -> Void)? = nil
+    var onPlayOffline: (() -> Void)? = nil
     
     // MARK: - Services for Firestore persistence
     @StateObject private var appState = AppState.shared
@@ -51,8 +54,18 @@ struct VideoDetailMetaView: View {
     @State private var showingPremiumUpsell: Bool = false // 🔥 YOUTUBE PARITY: Premium upsell
     @State private var showingStopAdsUpsell: Bool = false // 🔥 YOUTUBE PARITY: Stop ads upsell
     @StateObject private var premiumService = PremiumService.shared
+    @ObservedObject private var network = NetworkManager.shared
+    @ObservedObject private var downloads = OfflineDownloadService.shared
     @State private var previewComments: [RealTimeComment] = []
     @State private var commentsListener: Any? = nil
+
+    private var visibleRelatedVideos: [Video] {
+        let base = relatedVideos.filter { $0.id != video.id }
+        if network.isConnected {
+            return Array(base.prefix(20))
+        }
+        return Array(base.filter { downloads.isVideoAvailableOffline($0.id) }.prefix(20))
+    }
     
     // MARK: - Performance Optimization
     private let impactFeedback = UIImpactFeedbackGenerator(style: .light)
@@ -98,6 +111,9 @@ struct VideoDetailMetaView: View {
                     if !relatedVideos.isEmpty {
                         relatedVideosSection
                             .transition(.opacity)
+                    } else if !network.isConnected {
+                        offlineRelatedEmpty
+                            .transition(.opacity)
                     }
                     
                     // Bottom safe area padding
@@ -137,21 +153,17 @@ struct VideoDetailMetaView: View {
             CommentsFirestoreService.shared.stop(listener: commentsListener)
             commentsListener = nil
         }
-        .sheet(isPresented: $showingTipSheet) {
-            // 🔥 FIX 3.1.1: Gate tip sheet behind feature flag
-            if AppConfig.Features.enableTipping {
-                TipSheet(video: video)
-            } else {
-                Text("Tipping coming soon!").font(.title3.bold()).foregroundColor(.secondary).padding()
-            }
+        .sheet(isPresented: Binding(
+            get: { AppConfig.Features.enableTipping && showingTipSheet },
+            set: { showingTipSheet = $0 }
+        )) {
+            TipSheet(video: video)
         }
-        .sheet(isPresented: $showingSuperThanks) {
-            // 🔥 FIX 3.1.1: Gate Super Thanks behind feature flag
-            if AppConfig.Features.enableTipping {
-                SuperThanksSheet(video: video)
-            } else {
-                Text("Super Thanks coming soon!").font(.title3.bold()).foregroundColor(.secondary).padding()
-            }
+        .sheet(isPresented: Binding(
+            get: { AppConfig.Features.enableTipping && showingSuperThanks },
+            set: { showingSuperThanks = $0 }
+        )) {
+            SuperThanksSheet(video: video)
         }
         .sheet(isPresented: $showingClipsView) {
             ClipsView(video: video, currentTime: 0)
@@ -163,31 +175,96 @@ struct VideoDetailMetaView: View {
             RemixSheet(video: video)
         }
         .sheet(isPresented: $showingPremiumUpsell) {
-            YouTubePremiumUpsellSheet()
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.hidden)
+            MyChannelPlusView()
+        }
+        .sheet(isPresented: $showingDownloadGate) {
+            DownloadPremiumGateSheet(video: video) {
+                showingDownloadGate = false
+                showingPremiumUpsell = true
+            }
+            .presentationDetents([.height(480)])
+            .presentationDragIndicator(.hidden)
+            .presentationCornerRadius(20)
+        }
+        .sheet(isPresented: $showingCellularSheet) {
+            DownloadCellularSheet(
+                onDownloadAnyway: {
+                    showingCellularSheet = false
+                    let service = OfflineDownloadService.shared
+                    service.allowNextDownloadOverCellular = true
+                    Task {
+                        _ = try? await service.downloadVideoResolvingURL(
+                            downloadSourceVideo ?? video,
+                            quality: service.downloadQuality
+                        )
+                    }
+                },
+                onNotNow: { showingCellularSheet = false }
+            )
+            .presentationDetents([.height(360)])
+            .presentationCornerRadius(20)
+        }
+        .overlay(alignment: .bottom) {
+            if let downloadSnackbarTitle = snackbarTitle {
+                YouTubeDownloadSnackBar(
+                    title: downloadSnackbarTitle,
+                    onAction: {
+                        snackbarTitle = nil
+                        NotificationCenter.default.post(name: .openDownloadsLibrary, object: nil)
+                    },
+                    onDismiss: { snackbarTitle = nil }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .offlineDownloadDidQueue)) { note in
+            guard (note.object as? OfflineDownload)?.videoId == video.id else { return }
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                snackbarTitle = "Downloading video"
+            }
         }
         .sheet(isPresented: $showingStopAdsUpsell) {
-            StopAdsUpsellSheet()
-                .presentationDetents([.medium])
-                .presentationDragIndicator(.hidden)
+            MyChannelPlusView()
         }
         .sheet(isPresented: $showingDownloadQualitySheet) {
-            DownloadQualitySheet(video: video)
+            DownloadQualitySheet(video: downloadSourceVideo ?? video)
+                .presentationDetents([.height(520)])
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(20)
+                .preferredColorScheme(.dark)
         }
-        .confirmationDialog("Downloaded Video", isPresented: $showingDownloadOptions, titleVisibility: .visible) {
-            Button("Play Offline") {
-                // Navigate to offline player
+        .confirmationDialog("Downloaded", isPresented: $showingDownloadOptions, titleVisibility: .visible) {
+            Button("Play") {
+                HapticManager.shared.impact(style: .medium)
+                onPlayOffline?()
             }
-            Button("Delete Download", role: .destructive) {
+            Button("Remove download", role: .destructive) {
                 Task {
                     let offlineService = OfflineDownloadService.shared
                     if let download = offlineService.downloads.first(where: { $0.videoId == video.id }) {
                         try? await offlineService.deleteDownload(download.id)
                     }
                 }
+                HapticManager.shared.notification(type: .warning)
             }
             Button("Cancel", role: .cancel) { }
+        }
+        .confirmationDialog("Downloading", isPresented: $showingCancelDownload, titleVisibility: .visible) {
+            Button("Pause download") {
+                Task {
+                    if let download = OfflineDownloadService.shared.downloads.first(where: { $0.videoId == video.id }) {
+                        await OfflineDownloadService.shared.pauseDownload(download.id)
+                    }
+                }
+                HapticManager.shared.impact(style: .medium)
+            }
+            Button("Cancel download", role: .destructive) {
+                Task {
+                    await OfflineDownloadService.shared.cancelDownload(videoId: video.id)
+                }
+                HapticManager.shared.notification(type: .warning)
+            }
+            Button("Keep downloading", role: .cancel) { }
         }
     }
     
@@ -201,6 +278,18 @@ struct VideoDetailMetaView: View {
                 .multilineTextAlignment(.leading)
                 .animation(.spring(response: 0.5, dampingFraction: 0.8), value: expandedDescription)
                 .accessibilityLabel("Video title: \(video.title)")
+
+            if OfflineDownloadService.shared.isVideoAvailableOffline(video.id) {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text("Playing from downloads")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .foregroundColor(AppTheme.Colors.textSecondary)
+                .padding(.top, 4)
+                .accessibilityLabel("Playing from downloads")
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
@@ -296,11 +385,6 @@ struct VideoDetailMetaView: View {
                     }
                 }
                 
-                // 🔥 YOUTUBE EXACT: Remix Button
-                YouTubeActionPill(icon: "arrow.triangle.2.circlepath", title: "Remix") {
-                    showingRemixSheet = true
-                    HapticManager.shared.impact(style: .light)
-                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -325,31 +409,21 @@ struct VideoDetailMetaView: View {
                 HapticManager.shared.impact(style: .light)
                 onProfileTap?()
             }) {
-                AsyncImage(url: URL(string: video.creator.profileImageURL ?? "")) { image in
-                    image
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                } placeholder: {
-                    Circle()
-                        .fill(AppTheme.Colors.surface)
-                        .overlay(
-                            Image(systemName: "person.fill")
-                                .font(.system(size: 14))
-                                .foregroundColor(AppTheme.Colors.textSecondary)
-                        )
-                }
-                .frame(width: 40, height: 40)  // 🔥 Smaller avatar
-                .clipShape(Circle())
+                LiveCreatorAvatar(
+                    creatorId: video.creator.id,
+                    fallbackURL: video.creator.profileImageURL,
+                    fallbackName: video.creator.displayName,
+                    size: 40
+                )
             }
             .buttonStyle(.plain)
             
             // Creator Info - More compact
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
-                    Text(video.creator.displayName)
+                    LiveCreatorName(creatorId: video.creator.id, fallback: video.creator.displayName)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(AppTheme.Colors.textPrimary)
-                        .lineLimit(1)
                     
                     if video.creator.isVerified {
                         Image(systemName: "checkmark.seal.fill")
@@ -493,14 +567,22 @@ struct VideoDetailMetaView: View {
             .padding(.top, 8)
 
             LazyVStack(alignment: .leading, spacing: 8) {
-                ForEach(relatedVideos.filter { $0.id != video.id }.prefix(20)) { related in
-                    Button {
-                        HapticManager.shared.impact(style: .light)
-                        onSelectRelated?(related)
-                    } label: {
-                        relatedVideoRow(related)
+                if visibleRelatedVideos.isEmpty && !network.isConnected {
+                    Text("Connect to the internet to see more videos")
+                        .font(.system(size: 13))
+                        .foregroundColor(AppTheme.Colors.textSecondary)
+                        .padding(.vertical, 12)
+                } else {
+                    ForEach(visibleRelatedVideos) { related in
+                        Button {
+                            HapticManager.shared.impact(style: .light)
+                            onSelectRelated?(related)
+                        } label: {
+                            relatedVideoRow(related)
+                        }
+                        .buttonStyle(.plain)
+                        .youtubeDownloadMenu(for: related)
                     }
-                    .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 12)
@@ -534,6 +616,7 @@ struct VideoDetailMetaView: View {
                     .cornerRadius(2)
                     .padding(3)
             }
+            .youtubeDownloadBadge(videoId: video.id)
 
             // Compact meta
             VStack(alignment: .leading, spacing: 2) {
@@ -567,6 +650,16 @@ struct VideoDetailMetaView: View {
             .accessibilityHidden(true)
         }
         .contentShape(Rectangle())
+    }
+
+    private var offlineRelatedEmpty: some View {
+        Text("Connect to the internet to see more videos")
+            .font(.system(size: 14))
+            .foregroundColor(AppTheme.Colors.textSecondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 20)
+            .accessibilityLabel("Connect to the internet to see more videos")
     }
 
     private func formatDuration(_ seconds: TimeInterval) -> String {
@@ -735,38 +828,70 @@ struct VideoDetailMetaView: View {
     }
     
     @State private var showingDownloadQualitySheet: Bool = false
-    
+    @State private var showingDownloadOptions: Bool = false
+    @State private var showingCancelDownload: Bool = false
+    @State private var showingDownloadGate: Bool = false
+    @State private var showingCellularSheet: Bool = false
+    @State private var snackbarTitle: String?
+
     private func performDownloadAction() {
         guard supportsOfflineDownload else { return }
-        // 🔥 YOUTUBE PARITY: Check if premium user - show upsell if not
-        // 🔥 FIX 2.1(b): Only gate behind premium when IAPs are submitted
-        if AppConfig.Features.enableSubscriptions && !premiumService.isPremium {
-            // Show YouTube-style premium upsell
-            showingPremiumUpsell = true
+        let offlineService = OfflineDownloadService.shared
+
+        if !offlineService.hasOfflineDownloadEntitlement {
+            showingDownloadGate = true
             HapticManager.shared.impact(style: .light)
             return
         }
-        
-        // Check if already downloaded
-        let offlineService = OfflineDownloadService.shared
-        if offlineService.isVideoAvailableOffline(video.id) {
-            // Show options: Delete or Play Offline
-            showingDownloadOptions = true
+
+        if offlineService.downloadOnlyOnWiFi && !offlineService.isOnWiFiConnection {
+            showingCellularSheet = true
+            HapticManager.shared.impact(style: .light)
             return
         }
-        
-        // Check if downloading
-        if offlineService.downloads.first(where: { $0.videoId == video.id && $0.status == .downloading }) != nil {
-            // Already downloading - could show progress or cancel option
-            return
+
+        if let record = offlineService.downloads.first(where: { $0.videoId == video.id }) {
+            switch record.status {
+            case .completed:
+                if record.isExpired {
+                    Task { await offlineService.renewDownload(record.id) }
+                    HapticManager.shared.impact(style: .medium)
+                    return
+                }
+                showingDownloadOptions = true
+                return
+            case .downloading, .queued:
+                showingCancelDownload = true
+                return
+            case .paused:
+                Task { await offlineService.resumeDownload(record.id) }
+                HapticManager.shared.impact(style: .medium)
+                return
+            case .failed:
+                showingDownloadQualitySheet = true
+                HapticManager.shared.impact(style: .light)
+                return
+            }
         }
-        
-        // Show quality selection sheet
-        showingDownloadQualitySheet = true
+
+        if offlineService.alwaysAskDownloadQuality {
+            showingDownloadQualitySheet = true
+        } else {
+            Task {
+                do {
+                    _ = try await offlineService.downloadVideoResolvingURL(
+                        downloadSourceVideo ?? video,
+                        quality: offlineService.downloadQuality
+                    )
+                } catch let error as OfflineDownloadError where error == .wifiRequired {
+                    await MainActor.run { showingCellularSheet = true }
+                } catch {
+                    print("Download failed: \(error.localizedDescription)")
+                }
+            }
+        }
         HapticManager.shared.impact(style: .light)
     }
-    
-    @State private var showingDownloadOptions: Bool = false
     
     private func performMoreAction() {
         onMore()

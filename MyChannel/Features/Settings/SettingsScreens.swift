@@ -490,6 +490,19 @@ struct PrivacySettingsView: View {
                     )
                 )
             }
+
+            Section {
+                NavigationLink {
+                    CloseFriendsManagerView()
+                        .environmentObject(AppState.shared)
+                } label: {
+                    Label("Close Friends", systemImage: "star.circle.fill")
+                }
+            } header: {
+                Text("Stories")
+            } footer: {
+                Text("Manage who sees your Close Friends stories.")
+            }
         }
         .navigationTitle("Privacy")
         .navigationBarTitleDisplayMode(.inline)
@@ -640,7 +653,7 @@ struct BackgroundDownloadsView: View {
         Form {
             // When IAPs are not live, downloads are available without Plus.
             // When IAPs are live, require Plus (storeKit.isPremium).
-            if !AppConfig.Features.enableSubscriptions || storeKit.isPremium {
+            if !AppConfig.Features.enableSubscriptions || storeKit.isPremium || OfflineDownloadService.shared.hasOfflineDownloadEntitlement {
                 Section {
                     Toggle(
                         "Background play",
@@ -669,13 +682,21 @@ struct BackgroundDownloadsView: View {
                             get: { settingsService.appSettings.downloads.downloadQuality },
                             set: { value in
                                 settingsService.updateAppSettings { $0.downloads.downloadQuality = value }
+                                let mapped: DownloadQuality
+                                switch value {
+                                case .low: mapped = .low
+                                case .medium: mapped = .medium
+                                case .high: mapped = .high
+                                case .highest: mapped = .hd
+                                }
+                                OfflineDownloadService.shared.downloadQuality = mapped
+                                OfflineDownloadService.shared.alwaysAskDownloadQuality = false
                             }
                         )
                     ) {
-                        Text("Low").tag(DownloadQualityPreference.low)
-                        Text("Medium").tag(DownloadQualityPreference.medium)
-                        Text("High").tag(DownloadQualityPreference.high)
-                        Text("Highest").tag(DownloadQualityPreference.highest)
+                        Text("Standard").tag(DownloadQualityPreference.medium)
+                        Text("Higher").tag(DownloadQualityPreference.high)
+                        Text("Best").tag(DownloadQualityPreference.highest)
                     }
                 } header: {
                     Text("Downloads")
@@ -688,6 +709,7 @@ struct BackgroundDownloadsView: View {
                             get: { settingsService.appSettings.downloads.wifiOnly },
                             set: { value in
                                 settingsService.updateAppSettings { $0.downloads.wifiOnly = value }
+                                OfflineDownloadService.shared.downloadOnlyOnWiFi = value
                             }
                         )
                     )
@@ -697,6 +719,7 @@ struct BackgroundDownloadsView: View {
                             get: { settingsService.appSettings.downloads.smartDownloads },
                             set: { value in
                                 settingsService.updateAppSettings { $0.downloads.smartDownloads = value }
+                                OfflineDownloadService.shared.smartDownloadsEnabled = value
                             }
                         )
                     )
@@ -708,6 +731,7 @@ struct BackgroundDownloadsView: View {
                                 get: { settingsService.appSettings.downloads.storageLimitGB },
                                 set: { value in
                                     settingsService.updateAppSettings { $0.downloads.storageLimitGB = value }
+                                    OfflineDownloadService.shared.maxStorageLimit = Int64(value * 1_000_000_000)
                                 }
                             ),
                             in: 1...50,

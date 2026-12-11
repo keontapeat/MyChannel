@@ -9,17 +9,8 @@ final class RichNotificationService: ObservableObject {
     static let shared = RichNotificationService()
     
     private init() {
-        requestAuthorization()
-    }
-    
-    private func requestAuthorization() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
-            if granted {
-                print("🔔 [NotificationEngine] Notifications authorized.")
-            } else if let error = error {
-                print("⚠️ [NotificationEngine] Failed to authorize notifications: \(error)")
-            }
-        }
+        // Guideline 4.5.4: Do NOT request authorization here.
+        // Permission is requested through PushNotificationService after sign-in.
     }
     
     /// Simulates pushing a notification with a rich media attachment (e.g. video thumbnail GIF)

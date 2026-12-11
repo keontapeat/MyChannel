@@ -51,6 +51,15 @@ final class GlobalPlayerPiPCoordinator {
         print("🎧 [GlobalPlayer] App entered background")
         guard hasCurrentVideo() else { return }
 
+        if PiPPlayerManager.shared.pipController?.isPictureInPictureActive == true {
+            wasPlayingBeforeBackground = true
+            PiPPlayerManager.shared.noteLeavingApp()
+            if let player = player(), player.rate == 0 {
+                player.play()
+            }
+            return
+        }
+
         wasPlayingBeforeBackground = isPlaying()
 
         if wasPlayingBeforeBackground && allowSystemPictureInPicture {
@@ -74,9 +83,11 @@ final class GlobalPlayerPiPCoordinator {
         print("🎧 [GlobalPlayer] App entering foreground")
         guard hasCurrentVideo() else { return }
 
-        // Foreground: restore custom mini-player (not fullscreen) once system PiP stops.
+        // Leave the system Picture in Picture window up. YouTube keeps it until
+        // the user closes it or taps it to come back to the video.
         if pipController.isActive {
-            pipController.stopPiP()
+            wasPlayingBeforeBackground = false
+            return
         }
         if showingFullscreen() {
             setShowingFullscreen(false)

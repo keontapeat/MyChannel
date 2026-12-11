@@ -40,6 +40,13 @@ final class TMDBService {
     }
 
     struct MovieDetails: Decodable { let runtime: Int?; let genres: [Genre]?; struct Genre: Decodable { let name: String } }
+    struct CreditsResponse: Decodable {
+        let cast: [CastMember]?
+        let crew: [CrewMember]?
+        struct CastMember: Decodable { let name: String?; let order: Int? }
+        struct CrewMember: Decodable { let name: String?; let job: String? }
+    }
+    struct SearchResponse: Decodable { let results: [TMDBMovie] }
     struct VideosResponse: Decodable { let results: [Video]; struct Video: Decodable { let key: String; let name: String?; let site: String; let type: String; let official: Bool? } }
 
     // Common US free providers worth surfacing
@@ -166,12 +173,155 @@ final class TMDBService {
             let overview = movie.overview ?? ""
             let releaseDate = movie.release_date ?? ""
             let year = Int(releaseDate.prefix(4)) ?? 0
-            // Prefer modern titles only
-            if year > 0 && year < 2012 { continue }
             let language = movie.original_language?.uppercased() ?? ""
             let imdbRating = (movie.vote_average ?? 0)
 
             // Trailer lookup
+            let youTubeTrailer = try await officialYouTubeTrailerKey(movieID: movie.id)
+            let trailerURL = youTubeTrailer.map { "https://www.youtube.com/watch?v=\($0)" }
+
+            let fm = FreeMovie(
+                id: "tmdb-\(movie.id)",
+                title: title,
+                posterURL: posterURL,
+                backdropURL: backdropURL,
+                overview: overview,
+                releaseDate: releaseDate,
+                runtime: runtime,
+                genre: genres,
+                rating: "PG-13",
+                imdbRating: imdbRating,
+                streamingSource: .youtube,
+                streamURL: trailerURL ?? "https://www.themoviedb.org/movie/\(movie.id)",
+                trailerURL: trailerURL,
+                cast: [],
+                director: "",
+                year: year,
+                language: language,
+                country: "US",
+                isAvailable: true
+            )
+            results.append(fm)
+        }
+        return results
+    }
+
+    /// Search movies by title (US, no adult).
+    func searchMoviesUS(query: String, limit: Int = 20) async throws -> [FreeMovie] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let req = try makeRequest(
+            path: "search/movie",
+            query: [
+                URLQueryItem(name: "query", value: trimmed),
+                URLQueryItem(name: "include_adult", value: "false"),
+                URLQueryItem(name: "page", value: "1")
+            ]
+        )
+        let data = try await NetworkOptimizer.shared.optimizedRequest(
+            for: req.url!,
+            priority: .normal,
+            cachePolicy: .returnCacheDataElseLoad
+        )
+        let response = try JSONDecoder().decode(SearchResponse.self, from: data)
+        return try await mapMovies(Array(response.results.prefix(limit)), attachTrailers: true)
+    }
+
+    /// Similar titles for detail-page "More Like This".
+    func fetchSimilarMovies(movieID: Int, limit: Int = 12) async throws -> [FreeMovie] {
+        let req = try makeRequest(
+            path: "movie/\(movieID)/similar",
+            query: [URLQueryItem(name: "page", value: "1")]
+        )
+        let data = try await NetworkOptimizer.shared.optimizedRequest(
+            for: req.url!,
+            priority: .normal,
+            cachePolicy: .returnCacheDataElseLoad
+        )
+        let response = try JSONDecoder().decode(DiscoverResponse.self, from: data)
+        return try await mapMovies(Array(response.results.prefix(limit)), attachTrailers: true)
+    }
+
+    /// Hydrate cast / director / runtime when the catalog row is sparse.
+    func enrichMovieMetadata(_ movie: FreeMovie) async -> FreeMovie? {
+        guard let tmdbID = movie.tmdbNumericID else { return nil }
+        let needsCast = movie.cast.isEmpty
+        let needsDirector = movie.director.isEmpty
+        let needsRuntime = movie.runtime == 0
+        let needsGenre = movie.genre.isEmpty
+        guard needsCast || needsDirector || needsRuntime || needsGenre else { return nil }
+
+        let detail = try? await detailsFor(movieID: tmdbID)
+        let credit = (try? await fetchCredits(movieID: tmdbID)) ?? (cast: [String](), director: "")
+
+        var trailer: String? = nil
+        if (movie.trailerURL?.isEmpty ?? true),
+           let key = try? await officialYouTubeTrailerKey(movieID: tmdbID) {
+            trailer = "https://www.youtube.com/watch?v=\(key)"
+        }
+
+        let genres: [FreeMovie.MovieGenre] = detail?.genres?.compactMap { genre in
+            FreeMovie.MovieGenre(rawValue: genre.name.lowercased())
+        } ?? []
+
+        return movie.withMetadata(
+            cast: needsCast ? credit.cast : nil,
+            director: needsDirector ? credit.director : nil,
+            runtime: needsRuntime ? detail?.runtime : nil,
+            genre: needsGenre ? genres : nil,
+            trailerURL: trailer
+        )
+    }
+
+    func fetchCredits(movieID: Int) async throws -> (cast: [String], director: String) {
+        let req = try makeRequest(path: "movie/\(movieID)/credits", query: [])
+        let data = try await NetworkOptimizer.shared.optimizedRequest(
+            for: req.url!,
+            priority: .normal,
+            cachePolicy: .returnCacheDataElseLoad
+        )
+        let credits = try JSONDecoder().decode(CreditsResponse.self, from: data)
+        let cast = (credits.cast ?? [])
+            .sorted { ($0.order ?? 99) < ($1.order ?? 99) }
+            .compactMap { $0.name }
+            .prefix(12)
+            .map { $0 }
+        let director = credits.crew?
+            .first { ($0.job ?? "").lowercased() == "director" }?
+            .name ?? ""
+        return (Array(cast), director)
+    }
+
+    /// Trending movies (day window) with official YouTube trailers when available.
+    func fetchTrendingMoviesWithTrailersUS(limit: Int = 20) async throws -> [FreeMovie] {
+        let req = try makeRequest(
+            path: "trending/movie/day",
+            query: [URLQueryItem(name: "page", value: "1")]
+        )
+        let data = try await NetworkOptimizer.shared.optimizedRequest(
+            for: req.url!,
+            priority: .normal,
+            cachePolicy: .returnCacheDataElseLoad
+        )
+        let discover = try JSONDecoder().decode(DiscoverResponse.self, from: data)
+
+        var results: [FreeMovie] = []
+        for movie in discover.results.prefix(limit) {
+            let details = try await detailsFor(movieID: movie.id)
+            let runtime = details?.runtime ?? 0
+            let genres: [FreeMovie.MovieGenre] = details?.genres?.compactMap { genre in
+                FreeMovie.MovieGenre(rawValue: genre.name.lowercased())
+            } ?? []
+
+            let title = movie.title ?? movie.name ?? ""
+            let posterURL = movie.poster_path.map { "\(Config.imageBase)/w500\($0)" } ?? ""
+            let backdropURL = movie.backdrop_path.map { "\(Config.imageBase)/w1280\($0)" }
+            let overview = movie.overview ?? ""
+            let releaseDate = movie.release_date ?? ""
+            let year = Int(releaseDate.prefix(4)) ?? 0
+            let language = movie.original_language?.uppercased() ?? ""
+            let imdbRating = movie.vote_average ?? 0
+
             let youTubeTrailer = try await officialYouTubeTrailerKey(movieID: movie.id)
             let trailerURL = youTubeTrailer.map { "https://www.youtube.com/watch?v=\($0)" }
 
@@ -284,6 +434,56 @@ final class TMDBService {
         } catch {
             return nil
         }
+    }
+
+    private func mapMovies(_ items: [TMDBMovie], attachTrailers: Bool) async throws -> [FreeMovie] {
+        var results: [FreeMovie] = []
+        for item in items {
+            let details = try await detailsFor(movieID: item.id)
+            let runtime = details?.runtime ?? 0
+            let genres: [FreeMovie.MovieGenre] = details?.genres?.compactMap { genre in
+                FreeMovie.MovieGenre(rawValue: genre.name.lowercased())
+            } ?? []
+            let title = item.title ?? item.name ?? ""
+            let posterURL = item.poster_path.map { "\(Config.imageBase)/w500\($0)" } ?? ""
+            let backdropURL = item.backdrop_path.map { "\(Config.imageBase)/w1280\($0)" }
+            let overview = item.overview ?? ""
+            let releaseDate = item.release_date ?? ""
+            let year = Int(releaseDate.prefix(4)) ?? 0
+            let language = item.original_language?.uppercased() ?? ""
+            let imdbRating = item.vote_average ?? 0
+
+            var trailerURL: String? = nil
+            if attachTrailers,
+               let key = try await officialYouTubeTrailerKey(movieID: item.id) {
+                trailerURL = "https://www.youtube.com/watch?v=\(key)"
+            }
+
+            results.append(
+                FreeMovie(
+                    id: "tmdb-\(item.id)",
+                    title: title,
+                    posterURL: posterURL,
+                    backdropURL: backdropURL,
+                    overview: overview,
+                    releaseDate: releaseDate,
+                    runtime: runtime,
+                    genre: genres,
+                    rating: "PG-13",
+                    imdbRating: imdbRating,
+                    streamingSource: .youtube,
+                    streamURL: trailerURL ?? "https://www.themoviedb.org/movie/\(item.id)",
+                    trailerURL: trailerURL,
+                    cast: [],
+                    director: "",
+                    year: year,
+                    language: language,
+                    country: "US",
+                    isAvailable: true
+                )
+            )
+        }
+        return results
     }
 
     private func mapProviderNameToSource(_ name: String) -> FreeMovie.StreamingSource {

@@ -130,7 +130,7 @@ struct CreatorAnalyticsDashboard: View {
                 AnalyticsStatCard(
                     title: "Total Views",
                     value: formatNumber(analytics.totalViews),
-                    change: "+12.5%",
+                    change: "",
                     isPositive: true,
                     icon: "eye",
                     color: .blue
@@ -139,7 +139,7 @@ struct CreatorAnalyticsDashboard: View {
                 AnalyticsStatCard(
                     title: "Watch Time",
                     value: formatDuration(analytics.watchTime),
-                    change: "+8.2%",
+                    change: "",
                     isPositive: true,
                     icon: "clock",
                     color: .purple
@@ -148,7 +148,7 @@ struct CreatorAnalyticsDashboard: View {
                 AnalyticsStatCard(
                     title: "Engagement",
                     value: "\(Int(analytics.engagement * 100))%",
-                    change: "+3.1%",
+                    change: "",
                     isPositive: true,
                     icon: "hand.thumbsup",
                     color: .green

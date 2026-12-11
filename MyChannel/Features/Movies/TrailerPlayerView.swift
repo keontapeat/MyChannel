@@ -2,33 +2,52 @@ import SwiftUI
 import UIKit
 
 /// In-app YouTube trailer player for movie detail.
-/// SwiftUI `View` struct — value type; no `[weak self]` needed (unlike class-based coordinators).
 struct TrailerPlayerView: View {
-    let trailerURLString: String
+    let videoIDs: [String]
     let onClose: () -> Void
 
+    @State private var activeIndex = 0
     @State private var playbackFailed = false
 
-    private var videoID: String? {
-        Self.youtubeID(from: trailerURLString)
+    init(trailerURLString: String, fallbackVideoIDs: [String] = [], onClose: @escaping () -> Void) {
+        var ids: [String] = []
+        if let primary = Self.youtubeID(from: trailerURLString) {
+            ids.append(primary)
+        }
+        for id in fallbackVideoIDs where !ids.contains(id) {
+            ids.append(id)
+        }
+        self.videoIDs = ids
+        self.onClose = onClose
+    }
+
+    init(videoIDs: [String], onClose: @escaping () -> Void) {
+        self.videoIDs = videoIDs
+        self.onClose = onClose
+    }
+
+    private var currentVideoID: String? {
+        guard activeIndex < videoIDs.count else { return nil }
+        return videoIDs[activeIndex]
     }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.black.ignoresSafeArea()
 
-            if let id = videoID, !playbackFailed {
-                VStack(spacing: 0) {
-                    YouTubePlayerView(
-                        videoID: id,
-                        autoplay: true,
-                        startTime: 0,
-                        muted: true,
-                        showControls: true,
-                        onError: { _ in playbackFailed = true }
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+            if let id = currentVideoID, !playbackFailed {
+                YouTubePlayerView(
+                    videoID: id,
+                    autoplay: true,
+                    startTime: 0,
+                    muted: false,
+                    showControls: true,
+                    loopsVideo: false,
+                    preferDirectEmbed: true,
+                    onError: { _ in advanceOrFail() }
+                )
+                .id(id)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 unavailableState
             }
@@ -42,14 +61,11 @@ struct TrailerPlayerView: View {
                     .overlay(Circle().stroke(Color.white.opacity(0.2), lineWidth: 1))
                     .padding(16)
             }
+            .accessibilityLabel("Close trailer")
         }
         .statusBarHidden(true)
     }
 
-    /// Graceful fallback shown when the trailer can't be parsed OR when YouTube
-    /// refuses embedded playback (embedding disabled / removed / restricted).
-    /// The "Open in YouTube" button always works because direct playback on
-    /// youtube.com is not subject to the embed restriction.
     private var unavailableState: some View {
         VStack(spacing: 16) {
             Image(systemName: "exclamationmark.triangle.fill")
@@ -58,34 +74,35 @@ struct TrailerPlayerView: View {
             Text("Trailer unavailable")
                 .foregroundColor(.white)
                 .font(.headline)
-            Text("This trailer can't be played here.")
+            Text("This trailer couldn't be loaded in the app right now.")
                 .foregroundColor(.white.opacity(0.6))
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
 
-            if let url = watchURL {
-                Button {
-                    UIApplication.shared.open(url)
-                } label: {
-                    Label("Open in YouTube", systemImage: "play.rectangle.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(.black)
-                        .padding(.horizontal, 20)
-                        .frame(height: 46)
-                        .background(Color.white, in: Capsule())
-                }
-                .padding(.top, 4)
+            Button {
+                activeIndex = 0
+                playbackFailed = false
+            } label: {
+                Label("Try Again", systemImage: "arrow.clockwise")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.black)
+                    .padding(.horizontal, 20)
+                    .frame(height: 46)
+                    .background(Color.white, in: Capsule())
             }
+            .padding(.top, 4)
+            .accessibilityLabel("Try playing trailer again")
         }
         .padding(32)
     }
 
-    /// A direct (non-embedded) YouTube watch URL for the escape-hatch button.
-    private var watchURL: URL? {
-        if let id = videoID {
-            return URL(string: "https://www.youtube.com/watch?v=\(id)")
+    private func advanceOrFail() {
+        if activeIndex + 1 < videoIDs.count {
+            activeIndex += 1
+            playbackFailed = false
+        } else {
+            playbackFailed = true
         }
-        return URL(string: trailerURLString)
     }
 
     static func youtubeID(from urlString: String) -> String? {

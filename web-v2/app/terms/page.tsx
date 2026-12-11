@@ -42,6 +42,22 @@ export default function TermsPage() {
               to manipulate competitions or payouts.
             </p>
           </section>
+          <section>
+            <h2 className="text-lg font-bold text-[rgb(var(--color-text-primary))] mb-2">6. User-generated content</h2>
+            <p>
+              MyChannel has a zero-tolerance policy for objectionable content and abusive users.
+              Content that depicts exploitation, hate, harassment, or illegal activity is prohibited
+              and will be removed. You can report content or a user, and block a user, from any
+              video, comment, Flick, or profile. Reports are reviewed within 24 hours. Violating
+              content is removed and the account may be suspended or permanently banned.
+            </p>
+          </section>
+          <section>
+            <h2 className="text-lg font-bold text-[rgb(var(--color-text-primary))] mb-2">7. Contact</h2>
+            <p>
+              Questions about these terms: support@mychannel.live.
+            </p>
+          </section>
         </div>
       </div>
     </MainLayout>

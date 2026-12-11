@@ -13,6 +13,7 @@ struct ImmersiveFullscreenPlayerView: View {
     let onExitFullscreen: () -> Void
 
     @StateObject private var globalPlayer = GlobalVideoPlayerManager.shared
+    @ObservedObject private var publicDomainPlayback = PublicDomainAutoplay.shared
     @Environment(\.dismiss) private var dismiss  // 🔥 ADD: For minimizing to mini-player
     @State private var showControls = true
     @State private var dragOffset: CGFloat = 0
@@ -38,6 +39,9 @@ struct ImmersiveFullscreenPlayerView: View {
             }
 
             if showControls { overlayControls }
+
+            PublicDomainCaptionOverlay(video: video)
+            PublicDomainUpNextBanner(video: video)
         }
         .statusBarHidden(true)
         .onAppear { Orientation.lock(.landscape) }
@@ -128,10 +132,32 @@ struct ImmersiveFullscreenPlayerView: View {
                     
                     // Settings Menu
                     Menu {
-                        Button("Quality") {}
-                        Button("Playback Speed") {}
-                        Button("Captions") {}
-                        Button("Audio Track") {}
+                        if video.id.hasPrefix("movie-ia-pd-") {
+                            Menu("Speed \(publicDomainPlayback.playbackRate, specifier: "%.2f")x") {
+                                ForEach([Float(0.75), 1, 1.25, 1.5, 2], id: \.self) { rate in
+                                    Button(String(format: "%.2gx", rate)) {
+                                        publicDomainPlayback.setRate(rate)
+                                        HapticManager.shared.impact(style: .light)
+                                    }
+                                }
+                            }
+                            if video.subtitles?.isEmpty == false {
+                                Button(publicDomainPlayback.captionsEnabled ? "Captions Off" : "Captions On") {
+                                    publicDomainPlayback.captionsEnabled.toggle()
+                                    HapticManager.shared.impact(style: .light)
+                                }
+                                Menu("Caption size") {
+                                    Button("Small") { publicDomainPlayback.setCaptionSize(15) }
+                                    Button("Medium") { publicDomainPlayback.setCaptionSize(18) }
+                                    Button("Large") { publicDomainPlayback.setCaptionSize(24) }
+                                }
+                            }
+                        } else {
+                            Button("Quality") {}
+                            Button("Playback Speed") {}
+                            Button("Captions") {}
+                            Button("Audio Track") {}
+                        }
                     } label: {
                         Image(systemName: "gearshape.fill")
                             .font(.system(size: 20, weight: .medium))

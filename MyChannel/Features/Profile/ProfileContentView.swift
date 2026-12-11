@@ -563,7 +563,9 @@ struct PinnedCardThumb: View {
                     case .success(let image):
                         image.resizable()
                             .aspectRatio(contentMode: .fill)
+                            .frame(width: geo.size.width + 8, height: geo.size.height + 8)
                             .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
                     case .failure:
                         if currentIndex < urls.count - 1 {
                             Color.clear.onAppear { currentIndex += 1 }

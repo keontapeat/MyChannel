@@ -108,6 +108,14 @@ final class CommentsFirestoreService: ObservableObject {
         #endif
     }
 
+    func delete(videoId: String, commentId: String) async throws {
+        #if canImport(FirebaseFirestore)
+        try await db.collection("videos").document(videoId)
+            .collection("comments").document(commentId)
+            .delete()
+        #endif
+    }
+
     func toggleLike(videoId: String, commentId: String, userId: String, add: Bool) async {
         #if canImport(FirebaseFirestore)
         let likesRef = db.collection("videos").document(videoId).collection("comments").document(commentId).collection("likes").document(userId)

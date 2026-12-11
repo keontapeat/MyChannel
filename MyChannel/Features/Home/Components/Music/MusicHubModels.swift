@@ -35,6 +35,20 @@ enum MusicMood: String, CaseIterable {
         case .romantic: return .red
         }
     }
+
+    /// Lightweight keyword match for catalog rows (title / artist).
+    var matchKeywords: [String] {
+        switch self {
+        case .chill: return ["chill", "slow", "smooth", "r&b", "rnb", "late"]
+        case .hype: return ["hype", "trap", "drill", "fast", "energy", "808"]
+        case .focus: return ["focus", "study", "instrumental", "lofi", "lo-fi"]
+        case .workout: return ["workout", "run", "gym", "lift", "beast"]
+        case .party: return ["party", "club", "dance", "turn up", "anthem"]
+        case .sad: return ["sad", "pain", "heart", "sorry", "cry"]
+        case .happy: return ["happy", "love", "smile", "sun", "good"]
+        case .romantic: return ["romantic", "love", "baby", "girl", "bae"]
+        }
+    }
 }
 
 enum MusicGenre: String, CaseIterable {

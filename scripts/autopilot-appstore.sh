@@ -23,14 +23,15 @@ NC='\033[0m'
 PROJECT_ROOT="/Users/keonta/Documents/MyChannel"
 cd "$PROJECT_ROOT"
 
-# Step 1: Verify build
-echo "🔧 Step 1: Verifying build..."
+# Step 1: Preflight + Release build
+echo "🔧 Step 1: App Store preflight..."
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
-if xcodebuild -project MyChannel.xcodeproj -scheme MyChannel -configuration Release build 2>&1 | grep -q "BUILD SUCCEEDED"; then
-    echo -e "${GREEN}✅ Build successful!${NC}"
+chmod +x "$PROJECT_ROOT/scripts/appstore-preflight.sh" 2>/dev/null || true
+if "$PROJECT_ROOT/scripts/appstore-preflight.sh"; then
+    echo -e "${GREEN}✅ Preflight passed${NC}"
 else
-    echo -e "${RED}❌ Build failed. Fix errors first.${NC}"
+    echo -e "${RED}❌ Preflight failed. Fix issues before submitting.${NC}"
     exit 1
 fi
 
@@ -113,27 +114,22 @@ DEMO ACCOUNT FOR TESTING:
 Email: demo@mychannel.live
 Password: Demo123!
 
-APP FEATURES:
-- Video upload and playback
-- Live streaming
-- User profiles
-- Subscriptions (MyChannel Plus)
-- Real money VS Matches (18+ only)
+WHAT TO TEST:
+- Home feed → play video → PiP minimize
+- Report video (⋯ → Report) and block user from profile
+- Settings → Delete Account (demo account only)
+- MyChannel Plus → Terms + Privacy links, Restore Purchases
 
-PRIVACY:
-- Privacy policy at https://mychannel.live/privacy
-- No user data sold
-- User data encrypted
+DISABLED IN THIS BUILD (see AppConfig):
+- Live TV, third-party catalogs, viewer tips, real-money VS wagering
 
-CONTENT MODERATION:
-- User reporting system active
-- Admin review queue
-- 24-hour response time
+PRIVACY & LEGAL:
+- https://mychannel.live/privacy
+- https://mychannel.live/terms
+- ATT before personalized ads; NPA if user declines
 
-COMPLIANCE:
-- Age gate for 18+ content
-- COPPA compliant
-- Terms at https://mychannel.live/terms
+UGC SAFETY:
+- EULA gate, report/block, COPPA age gate (13+)
 ```
 
 EOF

@@ -22,10 +22,26 @@ extension View {
 
     func thumbnailCrop(width: CGFloat, height: CGFloat, cornerRadius: CGFloat = 12) -> some View {
         self
+            // Overscan so a 1px encoder bar or a subpixel gap cannot show as a
+            // black edge on a light thumbnail.
+            .frame(width: width + 6, height: height + 6)
             .frame(width: width, height: height)
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
+
+    /// Same edge crop as `thumbnailCrop` when the slot size comes from the parent.
+    /// Profile list rows are much smaller than Home cards, so a bar Home already
+    /// hides still shows until this overscan is applied.
+    func thumbnailOverscan() -> some View {
+        GeometryReader { geo in
+            self
+                .frame(width: geo.size.width + 8, height: geo.size.height + 8)
+                .frame(width: geo.size.width, height: geo.size.height)
+                .clipped()
+        }
+        .clipped()
     }
 
     /// Applies a subtle press animation

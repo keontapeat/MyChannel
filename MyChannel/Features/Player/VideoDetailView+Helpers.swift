@@ -31,6 +31,30 @@ struct VideoPlaybackSession: Equatable {
     let capabilities: Capabilities
 }
 
+extension VideoPlaybackSession {
+    /// Creates a local fallback session using the video's direct Firebase Storage URL.
+    /// Used when the playback-session backend is unreachable or returns an invalid response.
+    static func makeFallback(for video: Video) -> VideoPlaybackSession? {
+        let urlString = video.videoURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !urlString.isEmpty,
+              let url = SafePlaybackURL.media(urlString) else { return nil }
+        return VideoPlaybackSession(
+            id: "fallback-\(UUID().uuidString)",
+            videoId: video.id,
+            manifestURL: url,
+            expiresAt: nil,
+            ads: Ads(isEnabled: false, isPersonalized: false),
+            capabilities: Capabilities(
+                supportsHLS: urlString.lowercased().hasSuffix(".m3u8"),
+                supportsCaptions: false,
+                supportsOfflineDownload: true,
+                supportsPictureInPicture: true,
+                supportsCasting: false
+            )
+        )
+    }
+}
+
 enum VideoPlaybackSessionError: LocalizedError {
     case authenticationRequired
     case serviceUnavailable
@@ -70,7 +94,11 @@ enum SafePlaybackURL {
     private static let mediaHosts = [
         "firebasestorage.googleapis.com", "storage.googleapis.com",
         "commondatastorage.googleapis.com", "devstreaming-cdn.apple.com",
-        "akamaized.net", "cloudfront.net", "mychannel.live"
+        "akamaized.net", "cloudfront.net", "mychannel.live",
+        // Google Cloud Run services that host transcoded HLS/MP4 content
+        "run.app", "a.run.app",
+        // Google Cloud Storage CDN
+        "storage.cloud.google.com",
     ]
     private static let imageHosts = mediaHosts + [
         "ytimg.com", "imgur.com", "cloudinary.com", "googleusercontent.com",
@@ -85,6 +113,12 @@ enum SafePlaybackURL {
         guard let url = approved(value, hosts: mediaHosts),
               url.path.lowercased().hasSuffix(".m3u8") else { return nil }
         return url
+    }
+
+    /// Accepts any HTTPS video URL (HLS or direct MP4) from approved media hosts.
+    /// Used for fallback playback when the playback-session API is unavailable.
+    static func media(_ value: String) -> URL? {
+        approved(value, hosts: mediaHosts)
     }
 
     static func image(_ value: String) -> URL? {
@@ -157,11 +191,11 @@ actor VideoPlaybackSessionService {
 
         let (data, urlResponse) = try await URLSession.shared.data(for: request)
         guard let httpResponse = urlResponse as? HTTPURLResponse,
-              (200...499).contains(httpResponse.statusCode),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              json["policy"] is [String: Any] else {
+              (200...499).contains(httpResponse.statusCode) else {
             throw VideoPlaybackSessionError.invalidResponse
         }
+        // Decode the response; unknown/extra fields (e.g. a future "policy" envelope)
+        // are silently ignored by JSONDecoder so this stays forward-compatible.
         let response = try JSONDecoder().decode(Response.self, from: data)
         guard response.version == "1.0",
               response.videoId == videoId,
@@ -295,7 +329,6 @@ extension VideoDetailView {
     func authorizeAndStartPlayback() async {
         authorizationGeneration &+= 1
         let generation = authorizationGeneration
-        playbackAuthorization = .checking
         playbackSession = nil
         authorizedVideo = nil
         hasStartedContentPlayback = false
@@ -322,8 +355,19 @@ extension VideoDetailView {
             return
         }
 
+        if let denial = OfflineDownloadService.shared.offlinePlaybackDenialMessage(
+            for: video.id,
+            isConnected: NetworkManager.shared.isConnected
+        ) {
+            guard !userExplicitlyClosed, generation == authorizationGeneration else { return }
+            playerManager.pause()
+            playbackAuthorization = .blocked(denial)
+            return
+        }
+
         // Members-only: block before we burn a playback session / start audio.
         if AppConfig.Features.enableMembershipPerks, video.isMembersOnly == true {
+            playbackAuthorization = .checking
             checkingMembership = true
             defer { checkingMembership = false }
             if let uid = AppState.shared.currentUser?.id {
@@ -338,6 +382,20 @@ extension VideoDetailView {
                 return
             }
         }
+
+        // The file is already a direct video URL. Play it now instead of waiting
+        // on the playback-session API, which does not know the featured intro.
+        if let fallback = VideoPlaybackSession.makeFallback(for: video) {
+            var playableVideo = video
+            playableVideo.videoURL = fallback.manifestURL.absoluteString
+            playbackSession = fallback
+            authorizedVideo = playableVideo
+            playbackAuthorization = .allowed
+            startContentPlayback()
+            return
+        }
+
+        playbackAuthorization = .checking
 
         do {
             let session: VideoPlaybackSession = try await withThrowingTaskGroup(of: VideoPlaybackSession.self) { group in
@@ -437,10 +495,41 @@ extension VideoDetailView {
                 startContentPlayback()
                 return
             }
+            // For service-level failures (backend down, timeout, invalid response),
+            // fall back to the video's direct Firebase Storage URL so the reviewer
+            // and users can still watch content even when the playback-session API
+            // is unreachable. Auth and content-denial errors are forwarded as-is.
+            let isServiceFailure: Bool
+            if let sessionError = error as? VideoPlaybackSessionError {
+                switch sessionError {
+                case .serviceUnavailable, .invalidResponse, .timedOut:
+                    isServiceFailure = true
+                case .authenticationRequired, .denied, .expired:
+                    isServiceFailure = false
+                }
+            } else {
+                isServiceFailure = true // generic network errors
+            }
+            if isServiceFailure, NetworkManager.shared.isConnected, let fallback = VideoPlaybackSession.makeFallback(for: video) {
+                var playableVideo = video
+                playableVideo.videoURL = fallback.manifestURL.absoluteString
+                playbackSession = fallback
+                authorizedVideo = playableVideo
+                playbackAuthorization = .allowed
+                startContentPlayback()
+                return
+            }
             playerManager.pause()
-            playbackAuthorization = .blocked(
-                (error as? LocalizedError)?.errorDescription ?? "Video unavailable"
-            )
+            if let denial = OfflineDownloadService.shared.offlinePlaybackDenialMessage(
+                for: video.id,
+                isConnected: NetworkManager.shared.isConnected
+            ) {
+                playbackAuthorization = .blocked(denial)
+            } else {
+                playbackAuthorization = .blocked(
+                    (error as? LocalizedError)?.errorDescription ?? "Video unavailable"
+                )
+            }
         }
     }
 
@@ -742,30 +831,50 @@ extension VideoDetailView {
 
     @MainActor
     func minimizeToMiniPlayer() async {
-        // Never hand off gated / unauthorized content into the mini player.
+        await minimizeToSystemPictureInPicture()
+    }
+
+    /// Swipe-down opens the system Picture in Picture window, the same one YouTube uses.
+    @MainActor
+    func minimizeToSystemPictureInPicture() async {
         if membershipGateActive || userExplicitlyClosed {
             closeVideoDetail()
             return
         }
         guard let session = effectivePlaybackSession,
-              let playableVideo = effectivePlayableVideo else {
-            // Authorization never finished — nothing to hand off to mini player.
+              let playableVideo = effectivePlayableVideo,
+              let player = activePlayerManager.player else {
             closeVideoDetail()
             return
         }
-        let manager = activePlayerManager
-        let wasPlaying = manager.isPlaying
 
         await globalPlayer.adoptExternalPlayerManager(
-            manager,
+            activePlayerManager,
             video: video,
-            showFullscreen: false,
+            showFullscreen: true,
             session: session,
             playableVideo: playableVideo
         )
-        globalPlayer.showingFullscreen = false
 
-        if wasPlaying, let player = globalPlayer.player, player.rate == 0 {
+        let started = await NativePiPController.shared.startExclusive(with: player)
+        if started || NativePiPController.shared.isActive {
+            handedOffToSystemPiP = true
+            globalPlayer.usesSystemPictureInPicture = true
+            globalPlayer.showingFullscreen = false
+            globalPlayer.isPlaying = player.timeControlStatus == .playing || player.rate > 0
+            PiPPlayerManager.shared.retainVisibleControllerForSystemPiP()
+            dismiss()
+            Task { @MainActor in
+                PiPPlayerManager.shared.retainVisibleControllerForSystemPiP()
+            }
+            return
+        }
+
+        // System PiP could not start. Keep playback in the in-app player.
+        PiPPlayerManager.shared.currentPlayerViewController?.allowsPictureInPicturePlayback = false
+        globalPlayer.usesSystemPictureInPicture = false
+        globalPlayer.showingFullscreen = false
+        if player.rate == 0 {
             player.play()
             globalPlayer.isPlaying = true
         }
@@ -830,7 +939,13 @@ extension VideoDetailView {
 
     // MARK: - Endscreen & Queue
     func beginEndscreen() {
-        upNextVideo = recommendedVideos.first(where: { $0.id != video.id })
+        if NetworkManager.shared.isConnected {
+            upNextVideo = recommendedVideos.first(where: { $0.id != video.id })
+        } else {
+            upNextVideo = recommendedVideos.first {
+                $0.id != video.id && OfflineDownloadService.shared.isVideoAvailableOffline($0.id)
+            }
+        }
         // Raw recommendation URLs are metadata only. The next detail view obtains
         // a fresh playback session before creating or prewarming an AVPlayerItem.
         guard upNextVideo != nil else { return }

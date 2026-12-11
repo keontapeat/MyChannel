@@ -70,6 +70,19 @@ final class AudioPreviewPlayer: ObservableObject {
         currentArtist = artist
         currentArtworkURL = artworkURL
         updateNowPlaying(title: title, artist: artist, artworkURL: artworkURL)
+        PlaylistService.shared.recordRecentlyPlayed(
+            PlaylistTrack(
+                id: trackId,
+                title: title ?? "Track",
+                artist: artist ?? "",
+                album: nil,
+                artworkURL: artworkURL?.absoluteString,
+                duration: durationSeconds,
+                addedAt: Date(),
+                addedBy: nil,
+                previewURL: url.absoluteString
+            )
+        )
         prefetchNext()
     }
     

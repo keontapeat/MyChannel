@@ -34,6 +34,7 @@ struct EditProfileView: View {
     @State private var showingSaveConfirmation = false
     @State private var hasUnsavedChanges = false
     @State private var showingDiscardAlert = false
+    @State private var saveErrorMessage: String?
     
     @State private var isVideoCover: Bool = false
     @State private var showingUIKitVideoPicker = false
@@ -185,6 +186,14 @@ struct EditProfileView: View {
                 guard let url else { return }
                 Task { await processSelectedBannerVideoURL(url) }
             }
+        }
+        .alert("Couldn't Save Profile", isPresented: Binding(
+            get: { saveErrorMessage != nil },
+            set: { if !$0 { saveErrorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) { saveErrorMessage = nil }
+        } message: {
+            Text(saveErrorMessage ?? "Try again.")
         }
         .alert("Discard Changes?", isPresented: $showingDiscardAlert) {
             Button("Discard", role: .destructive) {
@@ -864,56 +873,38 @@ struct EditProfileView: View {
             
             print("✅ Updated user object created with profileImageURL: \(updatedUser.profileImageURL ?? "nil")")
             
-            // Update all user references on main thread
+            // Persist the name before anything reloads the profile from the server.
+            print("💾 Starting persistence to storage...")
+            do {
+                print("💾 Saving to UserDefaults...")
+                try await DatabaseService.shared.saveUser(updatedUser)
+                print("💾 Saving display name to Firestore: \(updatedUser.displayName)")
+                try await UserFirestoreService.shared.updateEditableProfile(updatedUser)
+                print("✅ Display name saved: \(updatedUser.displayName)")
+                await UserFirestoreService.shared.propagateIdentityToVideos(updatedUser)
+            } catch {
+                print("🚨 Failed to save user profile: \(error.localizedDescription)")
+                await MainActor.run {
+                    isSaving = false
+                    saveErrorMessage = "Your display name didn't save. Check your connection and try again."
+                    HapticManager.shared.notification(type: .error)
+                }
+                return
+            }
+
             await MainActor.run {
                 print("🔄 Updating user references on main thread...")
+                LiveProfileIdentity.shared.publish(updatedUser)
                 user = updatedUser
                 authManager.currentUser = updatedUser
                 appState.currentUser = updatedUser
-                print("✅ User references updated - authManager.currentUser.profileImageURL: \(authManager.currentUser?.profileImageURL ?? "nil")")
-                print("✅ User references updated - appState.currentUser.profileImageURL: \(appState.currentUser?.profileImageURL ?? "nil")")
-                
-                // Keep selected images visible until user refreshes
-                // This ensures the new image shows immediately after save
-                // The images will be cleared when user object updates with new URLs
+                let cachedVideos = ProfileCacheService.shared.getCachedVideos()
+                ProfileCacheService.shared.cacheProfile(user: updatedUser, videos: cachedVideos)
             }
-            
-            // 🔥 PERSIST TO STORAGE: Save to both UserDefaults AND Firestore for full persistence
-            print("💾 Starting persistence to storage...")
-            do {
-                // Save to local UserDefaults (instant persistence)
-                print("💾 Saving to UserDefaults...")
-                try await DatabaseService.shared.saveUser(updatedUser)
-                print("✅ User saved to local storage (UserDefaults) with profileImageURL: \(updatedUser.profileImageURL ?? "nil")")
-                
-                // Save to Firestore (cloud sync across devices)
-                #if canImport(FirebaseFirestore)
-                do {
-                    print("💾 Saving to Firestore...")
-                    try await UserFirestoreService.shared.updateUser(updatedUser)
-                    print("✅ User saved to Firestore with profileImageURL: \(updatedUser.profileImageURL ?? "nil")")
-                } catch {
-                    print("⚠️ Firestore save failed (will retry on next launch): \(error.localizedDescription)")
-                    print("⚠️ Full Firestore error: \(error)")
-                }
-                #endif
-                
-                // Force sync with auth manager and app state to ensure all references are updated
-                await MainActor.run {
-                    // Evict only the old avatar/banner URLs so other cached images are unaffected
-                    if let old = previousProfileImageURL.flatMap(URL.init) { ImageCache.shared.remove(for: old) }
-                    if let old = previousBannerImageURL.flatMap(URL.init) { ImageCache.shared.remove(for: old) }
-                    print("🗑️ Evicted old avatar/banner from image cache")
-                    
-                    // Update all references again to ensure consistency
-                    authManager.currentUser = updatedUser
-                    appState.currentUser = updatedUser
-                    user = updatedUser
-                    
-                    print("✅ All user references updated with profileImageURL: \(updatedUser.profileImageURL ?? "nil")")
-                }
-            } catch {
-                print("🚨 Failed to save user profile: \(error.localizedDescription)")
+
+            await MainActor.run {
+                if let old = previousProfileImageURL.flatMap(URL.init) { ImageCache.shared.remove(for: old) }
+                if let old = previousBannerImageURL.flatMap(URL.init) { ImageCache.shared.remove(for: old) }
             }
             
             // Capture values for closure
@@ -950,8 +941,6 @@ struct EditProfileView: View {
                         showingSaveConfirmation = false
                     }
                 }
-                
-                ProfileCacheService.shared.clearCache()
                 
                 print("📢 Posting userProfileUpdated notification with profileImageURL: \(updatedUser.profileImageURL ?? "nil")")
                 NotificationCenter.default.post(name: .userProfileUpdated, object: updatedUser)

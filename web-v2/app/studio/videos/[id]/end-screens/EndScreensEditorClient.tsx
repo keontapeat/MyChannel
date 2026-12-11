@@ -257,21 +257,29 @@ export default function EndScreensEditorClient({ videoId: initialVideoId }: { vi
 
     try {
       const colRef = collection(db, 'endScreens', videoId, 'elements');
-      const existing = await getDocs(colRef);
-      await Promise.all(existing.docs.map((d) => deleteDoc(d.ref)));
-
+      const writes = elements.map((el) => {
+        const { isNew, id, ...data } = el;
+        const ref = id.startsWith('new_') ? doc(colRef) : doc(colRef, id);
+        return { ref, data };
+      });
       await Promise.all(
-        elements.map((el) => {
-          const { isNew, id, ...data } = el;
-          return setDoc(doc(colRef, id.startsWith('new_') ? undefined as any : id), {
-            ...data,
-            videoId,
-            updatedAt: serverTimestamp(),
-          });
-        })
+        writes.map(({ ref, data }) => setDoc(ref, {
+          ...data,
+          videoId,
+          updatedAt: serverTimestamp(),
+        }))
+      );
+      const keep = new Set(writes.map((w) => w.ref.id));
+      const existing = await getDocs(colRef);
+      await Promise.all(
+        existing.docs.filter((d) => !keep.has(d.id)).map((d) => deleteDoc(d.ref))
       );
 
-      setElements((prev) => prev.map((el) => ({ ...el, isNew: false })));
+      setElements(writes.map(({ ref }, index) => ({
+        ...elements[index],
+        id: ref.id,
+        isNew: false,
+      })));
       setSuccess('End screens saved');
       setTimeout(() => setSuccess(''), 3000);
     } catch (e) {
@@ -295,7 +303,7 @@ export default function EndScreensEditorClient({ videoId: initialVideoId }: { vi
       <div className="max-w-[640px] mx-auto">
         <header className="sticky top-0 z-50 bg-[rgb(var(--color-background))]/95 backdrop-blur border-b border-[rgb(var(--color-border))] px-4 py-3">
           <div className="flex items-center gap-3">
-            <Link href={`/studio/videos/${videoId}/edit`} className="p-2 hover:bg-[rgb(var(--color-surface-hover))] rounded-full">
+            <Link href={`/studio/video-edit?videoId=${videoId}`} className="p-2 hover:bg-[rgb(var(--color-surface-hover))] rounded-full">
               <ChevronLeft size={20} className="text-[rgb(var(--color-text-primary))]" />
             </Link>
             <Monitor size={20} className="text-green-500" />

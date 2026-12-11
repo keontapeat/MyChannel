@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -166,6 +167,7 @@ fun UploadScreen(
                 onPrivacyChange = viewModel::updatePrivacy,
                 onAgeRestrictedChange = viewModel::updateAgeRestricted,
                 onMadeForKidsChange = viewModel::updateMadeForKids,
+                onCommentsChange = viewModel::updateCommentsEnabled,
                 onIsPremiereChange = viewModel::updateIsPremiere,
                 onScheduledAtChange = viewModel::updateScheduledAt,
                 onStartUpload = viewModel::startUpload,
@@ -190,6 +192,7 @@ private fun UploadFormContent(
     onPrivacyChange: (String) -> Unit,
     onAgeRestrictedChange: (Boolean) -> Unit,
     onMadeForKidsChange: (Boolean) -> Unit,
+    onCommentsChange: (Boolean) -> Unit,
     onIsPremiereChange: (Boolean) -> Unit,
     onScheduledAtChange: (Long) -> Unit,
     onStartUpload: () -> Unit,
@@ -215,7 +218,7 @@ private fun UploadFormContent(
 
         OutlinedTextField(
             value = state.title,
-            onValueChange = onTitleChange,
+            onValueChange = { onTitleChange(it.take(100)) },
             label = { Text("Title") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
@@ -223,7 +226,7 @@ private fun UploadFormContent(
 
         OutlinedTextField(
             value = state.description,
-            onValueChange = onDescriptionChange,
+            onValueChange = { onDescriptionChange(it.take(5000)) },
             label = { Text("Description") },
             minLines = 3,
             modifier = Modifier.fillMaxWidth()
@@ -250,8 +253,10 @@ private fun UploadFormContent(
         AudienceSection(
             ageRestricted = state.ageRestricted,
             madeForKids = state.madeForKids,
+            commentsEnabled = state.commentsEnabled,
             onAgeRestrictedChange = onAgeRestrictedChange,
-            onMadeForKidsChange = onMadeForKidsChange
+            onMadeForKidsChange = onMadeForKidsChange,
+            onCommentsChange = onCommentsChange
         )
 
         PremiereSection(
@@ -363,7 +368,7 @@ private fun CategoryDropdown(selected: String, onSelected: (String) -> Unit) {
         onExpandedChange = { expanded = it }
     ) {
         OutlinedTextField(
-            value = selected.ifBlank { "Select category" },
+            value = CATEGORIES.firstOrNull { it.first == selected }?.second ?: "Entertainment",
             onValueChange = {},
             readOnly = true,
             label = { Text("Category") },
@@ -376,11 +381,11 @@ private fun CategoryDropdown(selected: String, onSelected: (String) -> Unit) {
             expanded = expanded,
             onDismissRequest = { expanded = false }
         ) {
-            CATEGORIES.forEach { category ->
+            CATEGORIES.forEach { (value, label) ->
                 androidx.compose.material3.DropdownMenuItem(
-                    text = { Text(category) },
+                    text = { Text(label) },
                     onClick = {
-                        onSelected(category)
+                        onSelected(value)
                         expanded = false
                     }
                 )
@@ -505,7 +510,17 @@ private fun extractDurationSeconds(context: android.content.Context, uri: Uri): 
 private const val STUDIO_ROUTE = "studio"
 
 private val CATEGORIES = listOf(
-    "Gaming", "Music", "Movies", "News", "Sports", "Education", "Comedy", "Tech", "Other"
+    "entertainment" to "Entertainment",
+    "gaming" to "Gaming",
+    "music" to "Music",
+    "movies" to "Movies",
+    "tv_shows" to "TV Shows",
+    "news" to "News",
+    "sports" to "Sports",
+    "education" to "Education",
+    "comedy" to "Comedy",
+    "technology" to "Technology",
+    "other" to "Other"
 )
 
 private val PRIVACY_OPTIONS = listOf(
@@ -518,8 +533,10 @@ private val PRIVACY_OPTIONS = listOf(
 private fun AudienceSection(
     ageRestricted: Boolean,
     madeForKids: Boolean,
+    commentsEnabled: Boolean,
     onAgeRestrictedChange: (Boolean) -> Unit,
-    onMadeForKidsChange: (Boolean) -> Unit
+    onMadeForKidsChange: (Boolean) -> Unit,
+    onCommentsChange: (Boolean) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Audience", style = MaterialTheme.typography.titleSmall)
@@ -551,6 +568,19 @@ private fun AudienceSection(
                 onCheckedChange = onAgeRestrictedChange
             )
         }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Allow comments", style = MaterialTheme.typography.bodyMedium)
+            }
+            androidx.compose.material3.Switch(
+                checked = commentsEnabled,
+                onCheckedChange = onCommentsChange
+            )
+        }
     }
 }
 
@@ -562,6 +592,15 @@ private fun PremiereSection(
     onIsPremiereChange: (Boolean) -> Unit,
     onScheduledAtChange: (Long) -> Unit
 ) {
+    var showDatePicker by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var showTimePicker by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var pickedDateMillis by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    val scheduleOn = scheduledAtMs > 0
+    val timeText = if (scheduleOn) {
+        java.text.SimpleDateFormat("MMM d, yyyy 'at' h:mm a", java.util.Locale.getDefault())
+            .format(java.util.Date(scheduledAtMs))
+    } else "Choose a date and time"
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -569,29 +608,99 @@ private fun PremiereSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Schedule as Premiere", style = MaterialTheme.typography.bodyMedium)
-                Text("Debut at a scheduled time with live chat", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Schedule", style = MaterialTheme.typography.bodyMedium)
+                Text("Publish at a future time", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             androidx.compose.material3.Switch(
-                checked = isPremiere,
-                onCheckedChange = onIsPremiereChange
+                checked = scheduleOn,
+                onCheckedChange = { enabled ->
+                    if (enabled) {
+                        showDatePicker = true
+                    } else {
+                        onScheduledAtChange(0L)
+                        onIsPremiereChange(false)
+                    }
+                }
             )
         }
-        if (isPremiere) {
-            // Simple date/time display — a full DateTimePicker would use
-            // the Material3 DatePicker composable which requires more scaffolding.
-            // Here we show the selected time or a prompt.
-            val timeText = if (scheduledAtMs > 0) {
-                java.text.SimpleDateFormat("MMM d, yyyy 'at' h:mm a", java.util.Locale.getDefault())
-                    .format(java.util.Date(scheduledAtMs))
-            } else "Tap to set premiere time"
-            OutlinedTextField(
-                value = timeText,
-                onValueChange = {},
-                readOnly = true,
-                label = { Text("Premiere date & time") },
-                modifier = Modifier.fillMaxWidth()
-            )
+        if (scheduleOn) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = timeText,
+                    onValueChange = {},
+                    readOnly = true,
+                    enabled = false,
+                    label = { Text("Publish time") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clickable { showDatePicker = true }
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Premiere", style = MaterialTheme.typography.bodyMedium)
+                    Text("Debut with live chat", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                androidx.compose.material3.Switch(
+                    checked = isPremiere,
+                    onCheckedChange = onIsPremiereChange
+                )
+            }
         }
+    }
+
+    if (showDatePicker) {
+        val dateState = androidx.compose.material3.rememberDatePickerState()
+        androidx.compose.material3.DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    pickedDateMillis = dateState.selectedDateMillis ?: 0L
+                    showDatePicker = false
+                    if (pickedDateMillis > 0L) showTimePicker = true
+                }) { Text("Next") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
+            }
+        ) {
+            androidx.compose.material3.DatePicker(state = dateState)
+        }
+    }
+
+    if (showTimePicker) {
+        val timeState = androidx.compose.material3.rememberTimePickerState()
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showTimePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    val utc = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+                        timeInMillis = pickedDateMillis
+                    }
+                    val local = java.util.Calendar.getInstance().apply {
+                        set(java.util.Calendar.YEAR, utc.get(java.util.Calendar.YEAR))
+                        set(java.util.Calendar.MONTH, utc.get(java.util.Calendar.MONTH))
+                        set(java.util.Calendar.DAY_OF_MONTH, utc.get(java.util.Calendar.DAY_OF_MONTH))
+                        set(java.util.Calendar.HOUR_OF_DAY, timeState.hour)
+                        set(java.util.Calendar.MINUTE, timeState.minute)
+                        set(java.util.Calendar.SECOND, 0)
+                        set(java.util.Calendar.MILLISECOND, 0)
+                    }
+                    onScheduledAtChange(local.timeInMillis)
+                    showTimePicker = false
+                }) { Text("Set") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimePicker = false }) { Text("Cancel") }
+            },
+            text = { androidx.compose.material3.TimePicker(state = timeState) }
+        )
     }
 }

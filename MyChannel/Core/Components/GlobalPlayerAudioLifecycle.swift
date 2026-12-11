@@ -24,6 +24,7 @@ final class GlobalPlayerAudioLifecycle {
     var onRouteChange: () -> Void = {}
 
     private var backgroundObserver: NSObjectProtocol?
+    private var resignActiveObserver: NSObjectProtocol?
     private var foregroundObserver: NSObjectProtocol?
     private var routeChangeObserver: NSObjectProtocol?
     private static var didConfigureAudioSession = false
@@ -41,6 +42,16 @@ final class GlobalPlayerAudioLifecycle {
 
     func startObserving() {
         guard backgroundObserver == nil, foregroundObserver == nil else { return }
+
+        resignActiveObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                PiPPlayerManager.shared.noteLeavingApp()
+            }
+        }
 
         backgroundObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification,
@@ -85,6 +96,10 @@ final class GlobalPlayerAudioLifecycle {
             NotificationCenter.default.removeObserver(backgroundObserver)
             self.backgroundObserver = nil
         }
+        if let resignActiveObserver {
+            NotificationCenter.default.removeObserver(resignActiveObserver)
+            self.resignActiveObserver = nil
+        }
         if let foregroundObserver {
             NotificationCenter.default.removeObserver(foregroundObserver)
             self.foregroundObserver = nil
@@ -98,6 +113,9 @@ final class GlobalPlayerAudioLifecycle {
     deinit {
         if let backgroundObserver {
             NotificationCenter.default.removeObserver(backgroundObserver)
+        }
+        if let resignActiveObserver {
+            NotificationCenter.default.removeObserver(resignActiveObserver)
         }
         if let foregroundObserver {
             NotificationCenter.default.removeObserver(foregroundObserver)

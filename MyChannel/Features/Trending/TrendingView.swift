@@ -14,9 +14,16 @@ struct TrendingView: View {
     @State private var isLoading = true
     @State private var lastUpdated: Date = Date()
     @State private var livePulse: Bool = false
+    // 🔒 5.2.3: YouTube Data API disabled; Firestore UGC is the fallback feed.
     private let friendChannelID: String = "UCITAM_FKtyKEq40aHVXFTcQ"
+    @State private var firestoreVideos: [Video] = []
 
+    // 🔒 5.2.3: Only include YouTube-sourced videos when third-party catalog is enabled.
     private func extraTrendingVideos() -> [Video] {
+        guard AppConfig.Features.enableThirdPartyCatalog else { return [] }
+        return extraTrendingVideosImpl()
+    }
+    private func extraTrendingVideosImpl() -> [Video] {
         var videos: [Video] = []
         
         // Baby Ju - Free Ty (Featured as #1 trending)
@@ -152,7 +159,11 @@ struct TrendingView: View {
             .toolbar(.hidden, for: .navigationBar)
         }
         .task {
-            await loadFriendChannelVideos()
+            if AppConfig.Features.enableThirdPartyCatalog {
+                await loadFriendChannelVideos()
+            } else {
+                await loadFirestoreVideosForTrending()
+            }
             startLivePulse()
         }
     }
@@ -307,7 +318,11 @@ struct TrendingView: View {
         }
         .refreshable {
             HapticManager.shared.impact(style: .light)
-            await loadFriendChannelVideos()
+            if AppConfig.Features.enableThirdPartyCatalog {
+                await loadFriendChannelVideos()
+            } else {
+                await loadFirestoreVideosForTrending()
+            }
         }
     }
     
@@ -315,6 +330,7 @@ struct TrendingView: View {
         livePulse = true
     }
     
+    // 🔒 5.2.3: Used when enableThirdPartyCatalog = true only.
     private func loadFriendChannelVideos() async {
         do {
             let items = try await YouTubeAPIService.shared.fetchChannelVideos(channelID: friendChannelID, maxResults: 30)
@@ -328,39 +344,28 @@ struct TrendingView: View {
                 }
             }
         } catch {
-            let vid = "71GJrAY54Ew"
-            let friend = Video(
-                id: "yt_\(vid)",
-                title: "Scatz - Rebound ( Official Music Video ) Shot By @ImmortalVision",
-                description: "Official music video. Shot by @ImmortalVision.",
-                thumbnailURL: "https://i.ytimg.com/vi/\(vid)/hqdefault.jpg",
-                videoURL: "https://www.youtube.com/watch?v=\(vid)",
-                duration: 120,
-                viewCount: 5000,
-                likeCount: 200,
-                creator: User(username: "scatz", displayName: "Scatz", email: "noreply@yt.com", profileImageURL: "https://i.ytimg.com/vi/\(vid)/hqdefault.jpg", isVerified: true, isCreator: true),
-                category: .music,
-                tags: ["music","friend","youtube"],
-                isPublic: true,
-                quality: [.quality720p],
-                aspectRatio: .landscape,
-                isLiveStream: false,
-                contentSource: .youtube,
-                externalID: vid,
-                contentRating: nil,
-                language: "en",
-                subtitles: nil,
-                isVerified: true,
-                monetization: nil,
-                isSponsored: nil,
-                chapters: nil
-            )
             await MainActor.run {
                 withAnimation(.easeOut(duration: 0.3)) {
-                    self.trendingVideos = ([friend] + extraTrendingVideos()).sorted { $0.viewCount > $1.viewCount }
+                    self.trendingVideos = extraTrendingVideos().sorted { $0.viewCount > $1.viewCount }
                     self.isLoading = false
                     self.lastUpdated = Date()
                 }
+            }
+        }
+    }
+
+    // Firestore-only fallback used when enableThirdPartyCatalog = false (no third-party content).
+    private func loadFirestoreVideosForTrending() async {
+        let vids = await VideoFirestoreService.shared.fetchAllPublicVideos(limit: 50)
+        await MainActor.run {
+            withAnimation(.easeOut(duration: 0.3)) {
+                self.firestoreVideos = vids
+                // Show Firestore UGC sorted by view count; if empty keep loading=false so
+                // the list shows the empty-state rather than a perpetual spinner.
+                let sorted = vids.sorted { $0.viewCount > $1.viewCount }
+                self.trendingVideos = SeedCatalogService.shared.backfillIfEmpty(sorted, limit: 30)
+                self.isLoading = false
+                self.lastUpdated = Date()
             }
         }
     }

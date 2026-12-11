@@ -98,13 +98,24 @@ struct FlicksView: View {
         return Array(creators.prefix(4))
     }
 
-    // Filter by selected feed and search while keeping a useful fallback for new users.
+    private var followingSourceFlicks: [NuclearFlick] {
+        viewModel.followingFeedFlicks.isEmpty
+            ? viewModel.flicks.filter { viewModel.isFollowing(creatorId: $0.creator.id) }
+            : viewModel.followingFeedFlicks
+    }
+
+    private var isFollowingFeedEmpty: Bool {
+        selectedFeed == .following && !viewModel.isLoading && followingSourceFlicks.isEmpty
+    }
+
+    private var suggestedCreatorsToFollow: [FlickCreator] {
+        topCreators.filter { !viewModel.isFollowing(creatorId: $0.id) }.prefix(6).map { $0 }
+    }
+
+  // Filter by selected feed and search (Following does not silently fall back to For You).
     private var filteredFlicks: [NuclearFlick] {
-        let following: [NuclearFlick] = viewModel.flicks.filter {
-            viewModel.isFollowing(creatorId: $0.creator.id)
-        }
-        let selected: [NuclearFlick] = selectedFeed == .following && !following.isEmpty
-            ? following
+        let selected: [NuclearFlick] = selectedFeed == .following
+            ? followingSourceFlicks
             : viewModel.flicks
         guard !searchText.isEmpty else { return selected }
         return selected.filter { flick in
@@ -123,6 +134,10 @@ struct FlicksView: View {
             } else if let error = viewModel.error {
                 errorView(error: error)
             } else if viewModel.flicks.isEmpty {
+                emptyFeedView
+            } else if isFollowingFeedEmpty {
+                followingEmptyView
+            } else if filteredFlicks.isEmpty {
                 emptyFeedView
             } else {
                 flicksFeed
@@ -152,13 +167,18 @@ struct FlicksView: View {
         .statusBarHidden()
         .sheet(item: $viewModel.commentsFlick) { flick in
             // Item-bound sheet releases CommentsModalView when dismissed (no strong ref leak).
-            CommentsModalView(video: flick.toVideo())
+            CommentsModalView(
+                video: flick.toVideo(),
+                focusComposerOnAppear: viewModel.commentsFocusComposer
+            )
                 .presentationDetents([.fraction(0.6), .large])
                 .safePresentationBackgroundInteraction()
                 .presentationDragIndicator(.visible)
         }
         .sheet(item: $viewModel.shareFlick) { flick in
-            ShareModalView(video: flick.toVideo())
+            ShareModalView(video: flick.toVideo(), engagementStore: flick.engagementStore) {
+                viewModel.recordShareCompleted(for: flick)
+            }
         }
         .sheet(isPresented: $showSpeedPicker) {
             FlicksSpeedPickerSheet(playbackSpeed: $playbackSpeed, isPresented: $showSpeedPicker)
@@ -255,6 +275,18 @@ struct FlicksView: View {
                 await viewModel.loadInitialFlicks()
             }
         }
+        .onChange(of: selectedFeed) { mode in
+            currentIndex = 0
+            previousIndex = 0
+            if mode == .following {
+                Task { await viewModel.loadFollowingFlicksIfNeeded() }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .flickCommentPosted)) { notification in
+            if let videoId = notification.userInfo?["videoId"] as? String {
+                viewModel.bumpCommentCount(for: videoId)
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .flickVideoUnavailable)) { notification in
             // Auto-skip unavailable videos
             if let flickId = notification.userInfo?["flickId"] as? String,
@@ -281,7 +313,7 @@ struct FlicksView: View {
             creators: topCreators,
             showUI: showUI,
             reduceMotion: reduceMotion,
-            flicksCount: viewModel.flicks.count,
+            flicksCount: filteredFlicks.count,
             commentsFlick: viewModel.commentsFlick,
             isLoadingMore: viewModel.isLoadingMore,
             doubleTapHeartVisible: doubleTapHeartVisible,
@@ -297,6 +329,13 @@ struct FlicksView: View {
                 flickCard(flick: flick, index: index, geometry: geometry)
             }
         )
+        .refreshable {
+            if selectedFeed == .following {
+                await viewModel.loadFollowingFlicksIfNeeded()
+            } else {
+                await viewModel.loadInitialFlicks()
+            }
+        }
     }
     
     // MARK: - Flick Card
@@ -434,6 +473,35 @@ struct FlicksView: View {
                 Spacer()
             }
             
+            // Bottom scrim keeps title, creator, and counts readable on light video.
+            // The caption block sits above the tab bar, so the fade has to cover
+            // that whole stack, not only the last 280 points.
+            VStack(spacing: 0) {
+                Spacer()
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: Color.black.opacity(0.45), location: 0.35),
+                        .init(color: Color.black.opacity(0.78), location: 1)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 460)
+                .allowsHitTesting(false)
+            }
+
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [Color.black.opacity(0.45), .clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 140)
+                .allowsHitTesting(false)
+                Spacer()
+            }
+
             // Bottom overlay: engagement bar (creator info + action rail)
             VStack(spacing: 0) {
                 Spacer()
@@ -442,8 +510,8 @@ struct FlicksView: View {
                     isLiked: viewModel.isLiked(flickId: flick.id),
                     isSaved: viewModel.isSaved(flickId: flick.id),
                     isFollowing: viewModel.isFollowing(creatorId: flick.creator.id),
-                    likeCountLabel: formatCount(flick.likeCount + (viewModel.isLiked(flickId: flick.id) ? 1 : 0)),
-                    commentCountLabel: formatCount(flick.commentCount),
+                    likeCountLabel: flick.likeCount > 0 ? formatCount(flick.likeCount) : (viewModel.isLiked(flickId: flick.id) ? "1" : "0"),
+                    commentCountLabel: flick.commentCount > 0 ? formatCount(flick.commentCount) : "0",
                     shareCountLabel: flick.shareCount > 0 ? formatCount(flick.shareCount) : "Share",
                     playbackSpeedLabel: "\(playbackSpeed)x",
                     qualityLabel: effectiveQualityLabel,
@@ -457,7 +525,8 @@ struct FlicksView: View {
                         HapticManager.shared.impact(style: .medium)
                     },
                     onLike: { viewModel.toggleLike(flick: flick) },
-                    onComment: { viewModel.openComments(flick: flick) },
+                    onComment: { viewModel.openComments(flick: flick, focusComposer: false) },
+                    onCommentComposer: { viewModel.openComments(flick: flick, focusComposer: true) },
                     onShare: { viewModel.openShare(flick: flick) },
                     onRemix: { selectedRemixFlick = flick },
                     onSpeed: { showSpeedPicker.toggle() },
@@ -469,9 +538,6 @@ struct FlicksView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        // drawingGroup: selective — static engagement chrome only, not AVPlayer/video layer.
-        // See docs/launch-perf-flicks.md § drawingGroup.
-        .drawingGroup()
     }
     
     private func reportFlick(flick: NuclearFlick) {
@@ -597,6 +663,23 @@ struct FlicksView: View {
         }
     }
 
+    private var followingEmptyView: some View {
+        FlicksFollowingEmptyView(
+            suggestedCreators: suggestedCreatorsToFollow,
+            onFollow: { creator in
+                viewModel.toggleFollow(creator: creator)
+                HapticManager.shared.impact(style: .medium)
+            },
+            onBrowseForYou: {
+                selectedFeed = .flicks
+                HapticManager.shared.impact(style: .light)
+            },
+            onRefresh: {
+                Task { await viewModel.loadFollowingFlicksIfNeeded() }
+            }
+        )
+    }
+
     private var emptyFeedView: some View {
         VStack(spacing: 20) {
             Image(systemName: "play.rectangle.on.rectangle")
@@ -653,7 +736,9 @@ struct FlicksView: View {
     // MARK: - Event Handlers
     
     private func handleDoubleTap(flick: NuclearFlick) {
-        // Toggle like
+        guard AppState.shared.requireAuthentication(
+            hint: "Sign in to like Flicks and sync them across devices."
+        ) else { return }
         viewModel.toggleLike(flick: flick)
         
         // Show heart burst
@@ -678,12 +763,12 @@ struct FlicksView: View {
     }
     
     private func handleIndexChange(_ newIndex: Int) {
-        guard newIndex != previousIndex, newIndex < viewModel.flicks.count else { return }
+        guard newIndex != previousIndex, newIndex < filteredFlicks.count else { return }
         
         // Track previous video watch time
-        if let startTime = videoStartTime, previousIndex < viewModel.flicks.count {
+        if let startTime = videoStartTime, previousIndex < filteredFlicks.count {
             let watchTime = Date().timeIntervalSince(startTime)
-            let flickId = viewModel.flicks[previousIndex].id
+            let flickId = filteredFlicks[previousIndex].id
             watchTimeByVideo[flickId, default: 0] += watchTime
             
             // Track analytics
@@ -699,23 +784,27 @@ struct FlicksView: View {
         previousIndex = newIndex
         
         // Add to watch history
-        let flick = viewModel.flicks[newIndex]
+        let flick = filteredFlicks[newIndex]
         AppState.shared.addToHistory(video: flick.toVideo(), progress: 1.0, position: flick.duration)
+        viewModel.observeEngagement(for: flick)
         
         // Haptic feedback
         HapticManager.shared.impact(style: .light)
         
         // Prefetch visible+1 only (current index + next item) — docs/launch-perf-flicks.md
         viewModel.preloadVideos(
-            around: FeedMath.clampIndex(newIndex, total: viewModel.flicks.count),
+            in: filteredFlicks,
+            around: FeedMath.clampIndex(newIndex, total: filteredFlicks.count),
             count: 1
         )
         
         // Load more if near end (infinite scroll)
-        if newIndex >= viewModel.flicks.count - 3 {
-            Task {
-                await viewModel.loadMoreFlicks()
+        if selectedFeed == .following {
+            if newIndex >= filteredFlicks.count - 2 {
+                Task { await viewModel.loadFollowingFlicksIfNeeded() }
             }
+        } else if newIndex >= viewModel.flicks.count - 3 {
+            Task { await viewModel.loadMoreFlicks() }
         }
         
         // Track view
@@ -731,9 +820,9 @@ struct FlicksView: View {
     }
     
     private func handleFlickDisappear(index: Int) {
-        if index == currentIndex, index < viewModel.flicks.count, let startTime = videoStartTime {
+        if index == currentIndex, index < filteredFlicks.count, let startTime = videoStartTime {
             let watchTime = Date().timeIntervalSince(startTime)
-            let flickId = viewModel.flicks[index].id
+            let flickId = filteredFlicks[index].id
             watchTimeByVideo[flickId, default: 0] += watchTime
         }
     }

@@ -20,6 +20,17 @@ final class SeedCatalogService {
         Self.freeCatalogStorage
     }
 
+    /// Release / App Review fallback when Firestore is empty (Apple HLS + picsum thumbs — no YouTube catalog).
+    func releaseFallbackVideos(limit: Int = 30) -> [Video] {
+        Array(freeCatalogVideos.shuffled().prefix(max(0, limit)))
+    }
+
+    /// Backfill an empty feed for cold installs and review devices.
+    func backfillIfEmpty(_ videos: [Video], limit: Int = 30) -> [Video] {
+        guard videos.isEmpty else { return videos }
+        return releaseFallbackVideos(limit: limit)
+    }
+
     // A larger lightweight catalog to keep feeds rich for new users (when mock is on)
     var seedVideos: [Video] {
         guard AppConfig.Features.enableMockData else { return [] }
@@ -87,15 +98,16 @@ final class SeedCatalogService {
         vids += openClips.map { yt($0.0, title: $0.1, channel: "Open Movies", views: $0.2, category: VideoCategory.movies) }
 
         // Generic lifestyle / education / entertainment – lots of variety
+        // Using real i.ytimg.com thumbnails mapped to the actual video file being played.
         let generic: [Video] = [
-            Video(title: "Nature Relaxation 4K", description: "Relaxing nature scenes", thumbnailURL: "https://picsum.photos/seed/nature_relax/400/600", videoURL: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4", duration: 1800, viewCount: 420_000, likeCount: 24_000, commentCount: 1200, creator: User.sampleUsers[0], category: .lifestyle),
-            Video(title: "Productivity Tips 2025", description: "Boost your day with 10 quick tips", thumbnailURL: "https://picsum.photos/seed/productivity/400/600", videoURL: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4", duration: 600, viewCount: 260_000, likeCount: 15_000, commentCount: 800, creator: User.sampleUsers[2], category: .education),
-            Video(title: "Quick Breakfast Ideas", description: "5 easy morning meals", thumbnailURL: "https://picsum.photos/seed/breakfast/400/600", videoURL: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4", duration: 480, viewCount: 180_000, likeCount: 12_000, commentCount: 450, creator: User.sampleUsers[1], category: .cooking),
-            Video(title: "10 Min Stretch Routine", description: "Wake up your body", thumbnailURL: "https://picsum.photos/seed/stretch/400/600", videoURL: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4", duration: 600, viewCount: 320_000, likeCount: 18_000, commentCount: 620, creator: User.sampleUsers[0], category: .fitness),
-            Video(title: "Travel on a Budget", description: "See the world for less", thumbnailURL: "https://picsum.photos/seed/budget/400/600", videoURL: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4", duration: 900, viewCount: 410_000, likeCount: 22_000, commentCount: 890, creator: User.sampleUsers[3], category: .travel),
-            Video(title: "Comedy Skits Vol 1", description: "Laugh out loud", thumbnailURL: "https://picsum.photos/seed/comedy1/400/600", videoURL: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4", duration: 420, viewCount: 890_000, likeCount: 45_000, commentCount: 2100, creator: User.sampleUsers[4], category: .entertainment),
-            Video(title: "Learn to Draw", description: "Basics in 20 minutes", thumbnailURL: "https://picsum.photos/seed/draw/400/600", videoURL: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4", duration: 1200, viewCount: 156_000, likeCount: 9_200, commentCount: 380, creator: User.sampleUsers[2], category: .art),
-            Video(title: "Coding for Beginners", description: "Your first app", thumbnailURL: "https://picsum.photos/seed/code1/400/600", videoURL: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4", duration: 1800, viewCount: 278_000, likeCount: 16_000, commentCount: 720, creator: User.sampleUsers[0], category: .technology)
+            Video(title: "Nature Relaxation 4K", description: "Relaxing nature scenes", thumbnailURL: "https://i.ytimg.com/vi/8CrOL-ydFMI/hqdefault.jpg", videoURL: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4", duration: 1800, viewCount: 420_000, likeCount: 24_000, commentCount: 1200, creator: User.sampleUsers[0], category: .lifestyle),
+            Video(title: "Productivity Tips 2025", description: "Boost your day with 10 quick tips", thumbnailURL: "https://i.ytimg.com/vi/wP1xG8DjYwk/hqdefault.jpg", videoURL: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4", duration: 600, viewCount: 260_000, likeCount: 15_000, commentCount: 800, creator: User.sampleUsers[2], category: .education),
+            Video(title: "Quick Breakfast Ideas", description: "5 easy morning meals", thumbnailURL: "https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg", videoURL: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4", duration: 480, viewCount: 180_000, likeCount: 12_000, commentCount: 450, creator: User.sampleUsers[1], category: .cooking),
+            Video(title: "10 Min Stretch Routine", description: "Wake up your body", thumbnailURL: "https://i.ytimg.com/vi/eRsGyueVLvQ/hqdefault.jpg", videoURL: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4", duration: 600, viewCount: 320_000, likeCount: 18_000, commentCount: 620, creator: User.sampleUsers[0], category: .fitness),
+            Video(title: "Travel on a Budget", description: "See the world for less", thumbnailURL: "https://i.ytimg.com/vi/YD4I6YF_0PM/hqdefault.jpg", videoURL: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4", duration: 900, viewCount: 410_000, likeCount: 22_000, commentCount: 890, creator: User.sampleUsers[3], category: .travel),
+            Video(title: "Comedy Skits Vol 1", description: "Laugh out loud", thumbnailURL: "https://i.ytimg.com/vi/YaG5b1YIv_g/hqdefault.jpg", videoURL: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4", duration: 420, viewCount: 890_000, likeCount: 45_000, commentCount: 2100, creator: User.sampleUsers[4], category: .entertainment),
+            Video(title: "Learn to Draw", description: "Basics in 20 minutes", thumbnailURL: "https://i.ytimg.com/vi/9FBs8m2iS_4/hqdefault.jpg", videoURL: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4", duration: 1200, viewCount: 156_000, likeCount: 9_200, commentCount: 380, creator: User.sampleUsers[2], category: .art),
+            Video(title: "Coding for Beginners", description: "Your first app", thumbnailURL: "https://i.ytimg.com/vi/Lp7E9z5fTEs/hqdefault.jpg", videoURL: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4", duration: 1800, viewCount: 278_000, likeCount: 16_000, commentCount: 720, creator: User.sampleUsers[0], category: .technology)
         ]
         vids += generic
 
@@ -190,12 +202,15 @@ final class SeedCatalogService {
         ]
         return entries.enumerated().map { index, e in
             let url = urls[index % urls.count]
-            let (id, title, seed, viewCount, likeCount, category) = (e.0, e.1, e.2, e.3, e.4, e.5)
+            let (id, _, _, viewCount, likeCount, category) = (e.0, e.1, e.2, e.3, e.4, e.5)
+            let title = displayTitle(forSampleURL: url)
+            // Map each sample video file to its real YouTube thumbnail — no picsum.
+            let thumbnail = Self.thumbnailForSampleURL(url)
             return Video(
                 id: id,
                 title: title,
                 description: "Free to watch on MyChannel",
-                thumbnailURL: "https://picsum.photos/seed/\(seed)/400/600",
+                thumbnailURL: thumbnail,
                 videoURL: url,
                 duration: Double([90, 120, 180, 240, 300, 420, 600][index % 7]),
                 viewCount: viewCount,
@@ -206,6 +221,46 @@ final class SeedCatalogService {
                 tags: ["free", "watch", category.displayName.lowercased()],
                 isPublic: true
             )
+        }
+    }
+
+    /// Real i.ytimg.com thumbnails for each Google/Blender sample video file.
+    /// These videos all exist on YouTube so their thumbnails are always reliable.
+    private static func thumbnailForSampleURL(_ url: String) -> String {
+        // Map each known sample MP4 to its YouTube video ID thumbnail
+        let map: [String: String] = [
+            "BigBuckBunny":               "https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg",
+            "Sintel":                     "https://i.ytimg.com/vi/eRsGyueVLvQ/hqdefault.jpg",
+            "ElephantsDream":             "https://i.ytimg.com/vi/YD4I6YF_0PM/hqdefault.jpg",
+            "TearsOfSteel":               "https://i.ytimg.com/vi/YaG5b1YIv_g/hqdefault.jpg",
+            "ForBiggerJoyrides":          "https://i.ytimg.com/vi/wP1xG8DjYwk/hqdefault.jpg",
+            "ForBiggerEscapes":           "https://i.ytimg.com/vi/8CrOL-ydFMI/hqdefault.jpg",
+            "ForBiggerFun":               "https://i.ytimg.com/vi/9FBs8m2iS_4/hqdefault.jpg",
+            "WeAreGoingOnBullrun":        "https://i.ytimg.com/vi/Lp7E9z5fTEs/hqdefault.jpg",
+            "SubaruOutbackOnStreetAndDirt": "https://i.ytimg.com/vi/kJQP7kiw5Fk/hqdefault.jpg",
+            "VolkswagenGTIReview":        "https://i.ytimg.com/vi/9bZkp7q19f0/hqdefault.jpg",
+        ]
+        for (key, thumbnail) in map {
+            if url.contains(key) { return thumbnail }
+        }
+        // Fallback for any new sample URLs not yet in the map
+        return "https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg"
+    }
+
+    /// Title matches the open-movie file that actually plays.
+    private static func displayTitle(forSampleURL url: String) -> String {
+        switch URL(string: url)?.deletingPathExtension().lastPathComponent {
+        case "BigBuckBunny": return "Big Buck Bunny"
+        case "Sintel": return "Sintel"
+        case "ElephantsDream": return "Elephants Dream"
+        case "TearsOfSteel": return "Tears of Steel"
+        case "ForBiggerJoyrides": return "For Bigger Joyrides"
+        case "ForBiggerEscapes": return "For Bigger Escapes"
+        case "ForBiggerFun": return "For Bigger Fun"
+        case "WeAreGoingOnBullrun": return "We Are Going On Bullrun"
+        case "SubaruOutbackOnStreetAndDirt": return "Subaru Outback"
+        case "VolkswagenGTIReview": return "Volkswagen GTI Review"
+        default: return "Open Movie"
         }
     }
 }

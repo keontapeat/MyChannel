@@ -11,10 +11,8 @@ import AVKit
 import Combine
 import UIKit
 
-// Native iOS PiP + custom mini-player combo
-// - When app is in foreground we show our YouTube-style floating mini-player
-// - When user leaves the app we hand playback to the system Picture-in-Picture bubble
-//   so it behaves exactly like YouTube on iOS
+// Swipe-down uses the system Picture in Picture window (the iPhone one YouTube uses).
+// The in-app floating card is only a fallback when that window cannot start.
 
 @MainActor
 class GlobalVideoPlayerManager: ObservableObject {
@@ -31,6 +29,10 @@ class GlobalVideoPlayerManager: ObservableObject {
     @Published private(set) var fullscreenRequestToken = UUID()
     @Published var hasActivePlaybackSession = false  // 🔥 NUCLEAR: Only true when actively playing a video
     @Published private(set) var isBuffering = false
+    /// System Picture in Picture is on screen. Hide the in-app floating card.
+    @Published var usesSystemPictureInPicture = false
+    /// Changes when the system Picture in Picture expand button should reopen the video.
+    @Published var pictureInPictureRestoreToken: UUID?
 
     /// User preference — when true, auto-advance queue on item end (YouTube Up Next parity).
     @Published var upNextAutoplayEnabled: Bool = UserDefaults.standard.object(forKey: "player.upNextAutoplay") as? Bool ?? true {
@@ -436,6 +438,19 @@ class GlobalVideoPlayerManager: ObservableObject {
     func playVideo(_ video: Video, showFullscreen: Bool = true, queue: [Video] = []) {
         guard !isCleanedUp else { return }
         playbackAuthorizationTask?.cancel()
+
+        // Offline downloads skip network authorization and play the local file.
+        if let offline = OfflineDownloadService.shared.offlinePlaybackBundle(for: video) {
+            playAuthorizedVideo(
+                video,
+                playableVideo: offline.playable,
+                session: offline.session,
+                showFullscreen: showFullscreen,
+                queue: queue
+            )
+            return
+        }
+
         playbackAuthorizationTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -453,6 +468,41 @@ class GlobalVideoPlayerManager: ObservableObject {
             } catch is CancellationError {
                 return
             } catch {
+                // Fall back to a completed local download if network auth fails.
+                if let offline = OfflineDownloadService.shared.offlinePlaybackBundle(for: video) {
+                    self.playAuthorizedVideo(
+                        video,
+                        playableVideo: offline.playable,
+                        session: offline.session,
+                        showFullscreen: showFullscreen,
+                        queue: queue
+                    )
+                    return
+                }
+                // Service-level failures: fall back to the video's direct storage URL.
+                let isServiceFailure: Bool
+                if let sessionError = error as? VideoPlaybackSessionError {
+                    switch sessionError {
+                    case .serviceUnavailable, .invalidResponse, .timedOut:
+                        isServiceFailure = true
+                    case .authenticationRequired, .denied, .expired:
+                        isServiceFailure = false
+                    }
+                } else {
+                    isServiceFailure = true
+                }
+                if isServiceFailure, let fallback = VideoPlaybackSession.makeFallback(for: video) {
+                    var playableVideo = video
+                    playableVideo.videoURL = fallback.manifestURL.absoluteString
+                    self.playAuthorizedVideo(
+                        video,
+                        playableVideo: playableVideo,
+                        session: fallback,
+                        showFullscreen: showFullscreen,
+                        queue: queue
+                    )
+                    return
+                }
                 self.failClosedPlayback()
             }
         }
@@ -527,7 +577,11 @@ class GlobalVideoPlayerManager: ObservableObject {
         if skipAdsOnQueueNavigation {
             playerManager?.cancelCurrentAdBreak()
         }
-        guard let nextVideo = playbackQueue.upNext else { return }
+        let nextVideo = playbackQueue.nextPlayable(
+            isConnected: NetworkManager.shared.isConnected,
+            isAvailableOffline: { OfflineDownloadService.shared.isVideoAvailableOffline($0) }
+        )
+        guard let nextVideo else { return }
         playVideo(nextVideo, showFullscreen: showingFullscreen, queue: playbackQueue.videos)
     }
 
@@ -572,8 +626,22 @@ class GlobalVideoPlayerManager: ObservableObject {
     ) -> Bool {
         guard session.videoId == metadataVideo.id,
               playableVideo.id == metadataVideo.id,
-              playableVideo.videoURL == session.manifestURL.absoluteString,
-              SafePlaybackURL.manifest(playableVideo.videoURL) != nil else { return false }
+              playableVideo.videoURL == session.manifestURL.absoluteString else { return false }
+
+        // Completed offline downloads use local file URLs (not https manifests).
+        if session.id.hasPrefix("offline-"),
+           let url = URL(string: playableVideo.videoURL),
+           url.isFileURL,
+           FileManager.default.fileExists(atPath: url.path) {
+            return true
+        }
+
+        // Fallback sessions use direct Firebase Storage URLs (MP4, not HLS manifests).
+        if session.id.hasPrefix("fallback-") {
+            return SafePlaybackURL.media(playableVideo.videoURL) != nil
+        }
+
+        guard SafePlaybackURL.manifest(playableVideo.videoURL) != nil else { return false }
         return session.expiresAt.map { $0 > Date() } ?? true
     }
 
@@ -660,33 +728,37 @@ class GlobalVideoPlayerManager: ObservableObject {
     }
     
     func expandPlayer() {
+        usesSystemPictureInPicture = false
+        PiPPlayerManager.shared.prepareForFullscreenRestore()
         guard let video = currentVideo, !isCleanedUp else { return }
-        pipCoordinator.prepareExpansion { [weak self] in
-            await self?.completeExpansion(video: video)
-        }
-    }
-    
-    private func completeExpansion(video: Video) async {
-        // Go to fullscreen
+        // The expand button already stops Picture in Picture. Stopping it again
+        // here restarts the window and leaves the app on Home.
         showingFullscreen = true
-        
-        // Trigger fullscreen presentation
         fullscreenRequestToken = UUID()
-        
-        // Send notification to present VideoDetailView
+        pictureInPictureRestoreToken = UUID()
         NotificationCenter.default.post(
             name: NSNotification.Name("PresentVideoDetail"),
             object: video
         )
-        
         if let player = player, player.rate == 0, isPlaying {
             player.play()
         }
         HapticManager.shared.impact(style: .medium)
     }
     
+    /// The system PiP window was closed. Stop playback instead of dropping back to the in-app card.
+    func systemPictureInPictureDidClose() {
+        guard usesSystemPictureInPicture else { return }
+        if PiPPlayerManager.shared.isRestoringFullscreen || pictureInPictureRestoreToken != nil {
+            return
+        }
+        usesSystemPictureInPicture = false
+        closePlayer()
+    }
+
     func closePlayer() {
         guard !isCleanedUp else { return }
+        usesSystemPictureInPicture = false
         pipCoordinator.stopAll()
         Task { [weak self] in
             await self?.viewTracking.end()

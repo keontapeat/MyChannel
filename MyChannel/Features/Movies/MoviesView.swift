@@ -8,6 +8,7 @@ struct MoviesView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var appState: AppState
     @StateObject private var library = MovieLibraryService.shared
+    @ObservedObject private var publicDomainPlayback = PublicDomainAutoplay.shared
 
     @State private var selectedFilter: MovieFilter = .all
     @State private var searchText: String = ""
@@ -20,6 +21,14 @@ struct MoviesView: View {
     @State private var heroIndex: Int = 0
     @State private var viewAll: ViewAllContext? = nil
     @State private var tmdbCatalogUnavailable = false
+    @State private var remoteSearchHits: [FreeMovie] = []
+    @State private var publicDomainMovies: [FreeMovie] = []
+    @State private var publicDomainPage = 0
+    @State private var isLoadingMorePublicDomain = false
+    @State private var isSearchingRemote = false
+    @State private var heroAdvanceTask: Task<Void, Never>?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isTMDBConfigured: Bool {
         !AppSecrets.tmdbAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -31,7 +40,11 @@ struct MoviesView: View {
     @State private var allMovies: [FreeMovie] = FreeMovie.sampleMovies
 
     private func rebuildCatalog() {
-        allMovies = deduped(remoteMovies + FreeMovie.sampleMovies)
+        allMovies = MovieCatalogRanking.mergeMoviesHubCatalog(
+            remote: remoteMovies,
+            bundledSamples: FreeMovie.sampleMovies
+        )
+        MovieCatalogStore.shared.refresh(remote: remoteMovies)
     }
 
     /// Movies matching the active category filter.
@@ -39,17 +52,46 @@ struct MoviesView: View {
         switch selectedFilter {
         case .all:
             return allMovies
+        case .fullFilms:
+            return publicDomainMovies
+        case .unwatched:
+            return unwatchedPublicDomainMovies
         case .genre(let g):
-            return allMovies.filter { $0.genre.contains(g) }
+            let full = publicDomainMovies.filter { $0.genre.contains(g) }
+            let rest = allMovies.filter { $0.genre.contains(g) }
+            return mergePublicDomain(full, with: rest)
         }
     }
 
     private var featuredMovies: [FreeMovie] {
-        allMovies
+        let blockbusters = approvalSafeTrailers
+        if !blockbusters.isEmpty {
+            return Array(blockbusters.prefix(8))
+        }
+        return allMovies
             .filter { $0.runtime >= 60 && $0.imdbRating >= 7.0 }
             .sorted { $0.imdbRating > $1.imdbRating }
             .prefix(5)
             .map { $0 }
+    }
+
+    /// Official-trailer blockbusters (App Review catalog) — full streams gated separately.
+    private var approvalSafeTrailers: [FreeMovie] {
+        MovieCatalogRanking.sortedForDiscovery(allMovies.filter(\.isApprovalSafePreview))
+    }
+
+    private var freeStreamingMovies: [FreeMovie] {
+        guard AppConfig.Features.enableThirdPartyCatalog else { return [] }
+        return MovieCatalogRanking.sortedForDiscovery(
+            allMovies.filter { candidate in
+                switch candidate.streamingSource {
+                case .tubi, .rokuChannel, .plexFree, .crackle, .imdbTV:
+                    return true
+                default:
+                    return MoviePlaybackResolver.externalWatchURL(for: candidate) != nil
+                }
+            }
+        ).prefix(16).map { $0 }
     }
 
     private var continueWatching: [MovieResumeEntry] { library.continueWatching }
@@ -64,23 +106,155 @@ struct MoviesView: View {
         allMovies.filter { $0.imdbRating >= 7.5 }.sorted { $0.imdbRating > $1.imdbRating }
     }
 
+    private var trendingNowMovies: [FreeMovie] {
+        let remote = allMovies.filter { $0.id.hasPrefix("tmdb-") }
+        let ranked = MovieCatalogRanking.sortedForDiscovery(remote)
+        return ranked.isEmpty ? Array(approvalSafeTrailers.prefix(12)) : Array(ranked.prefix(16))
+    }
+
+    private var newAndPopularMovies: [FreeMovie] {
+        let cutoff = MovieCatalogRanking.referenceYear() - 3
+        return MovieCatalogRanking.sortedForDiscovery(
+            allMovies.filter { $0.year >= cutoff }
+        ).prefix(18).map { $0 }
+    }
+
     private var classicMovies: [FreeMovie] {
         allMovies.filter { $0.year > 0 && $0.year < 1980 }.sorted { $0.imdbRating > $1.imdbRating }
     }
 
-    private var searchResults: [FreeMovie] {
+    private var finishedPublicDomainMovies: [FreeMovie] {
+        publicDomainMovies.filter { publicDomainPlayback.finishedIDs.contains($0.id) }
+    }
+
+    private var publicDomainDirectorRows: [(title: String, movies: [FreeMovie])] {
+        let named = publicDomainMovies.filter { !$0.director.isEmpty && $0.director.caseInsensitiveCompare("unknown") != .orderedSame }
+        let groups = Dictionary(grouping: named) { $0.director.lowercased() }
+        return groups
+            .filter { $0.value.count >= 2 }
+            .sorted { $0.value.count > $1.value.count }
+            .prefix(4)
+            .map { pair in
+                let name = pair.value.first?.director ?? "Director"
+                return ("\(name) · Full Films", pair.value)
+            }
+    }
+
+    private var publicDomainDecadeRows: [(title: String, movies: [FreeMovie])] {
+        let spans: [(String, Range<Int>)] = [
+            ("Silent Era · Full Films", 1880..<1930),
+            ("1930s · Full Films", 1930..<1940),
+            ("1940s · Full Films", 1940..<1950),
+            ("1950s · Full Films", 1950..<1960),
+            ("1960s and later · Full Films", 1960..<2100)
+        ]
+        return spans.compactMap { title, span in
+            let list = publicDomainMovies.filter { span.contains($0.year) }
+            guard list.count >= 2 else { return nil }
+            return (title, list)
+        }
+    }
+
+    private var fullFilmsContent: some View {
+        LazyVStack(spacing: 24) {
+            if publicDomainMovies.isEmpty {
+                emptyState(text: "Full films are still loading")
+            } else {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 110, maximum: 160), spacing: 12)],
+                    spacing: 18
+                ) {
+                    ForEach(publicDomainMovies) { movie in
+                        HuluMovieCard(
+                            movie: movie,
+                            isInMyList: library.isInMyList(movie.id),
+                            onTap: { open(movie) },
+                            onToggleList: { toggleList(movie) }
+                        )
+                    }
+                }
+                .padding(.horizontal, 16)
+                loadMorePublicDomainButton
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    private var unwatchedPublicDomainMovies: [FreeMovie] {
+        publicDomainMovies.filter { !publicDomainPlayback.finishedIDs.contains($0.id) }
+    }
+
+    private var unwatchedFilmsContent: some View {
+        LazyVStack(spacing: 24) {
+            if publicDomainMovies.isEmpty {
+                emptyState(text: "Full films are still loading")
+            } else if unwatchedPublicDomainMovies.isEmpty {
+                emptyState(text: "You have finished every full film loaded so far")
+            } else {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 110, maximum: 160), spacing: 12)],
+                    spacing: 18
+                ) {
+                    ForEach(unwatchedPublicDomainMovies) { movie in
+                        HuluMovieCard(
+                            movie: movie,
+                            isInMyList: library.isInMyList(movie.id),
+                            onTap: { open(movie) },
+                            onToggleList: { toggleList(movie) }
+                        )
+                    }
+                }
+                .padding(.horizontal, 16)
+                loadMorePublicDomainButton
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    private var publicDomainGenreRows: [(title: String, movies: [FreeMovie])] {
+        let genres: [FreeMovie.MovieGenre] = [
+            .comedy, .horror, .romance, .crime, .mystery, .western, .scifi, .thriller, .war, .adventure
+        ]
+        return genres.compactMap { genre in
+            let list = publicDomainMovies.filter { $0.genre.contains(genre) }
+            guard list.count >= 2 else { return nil }
+            return ("\(genre.rowTitle) · Full Films", list)
+        }
+    }
+
+    private var localSearchResults: [FreeMovie] {
         guard !debouncedSearchText.isEmpty else { return [] }
-        return allMovies.filter {
+        return (allMovies + publicDomainMovies).filter {
             $0.title.localizedCaseInsensitiveContains(debouncedSearchText) ||
             $0.director.localizedCaseInsensitiveContains(debouncedSearchText) ||
             $0.cast.joined(separator: " ").localizedCaseInsensitiveContains(debouncedSearchText) ||
-            $0.genreString.localizedCaseInsensitiveContains(debouncedSearchText)
+            $0.genreString.localizedCaseInsensitiveContains(debouncedSearchText) ||
+            $0.overview.localizedCaseInsensitiveContains(debouncedSearchText)
         }
+    }
+
+    private var searchResults: [FreeMovie] {
+        MovieCatalogRanking.deduped(localSearchResults + remoteSearchHits)
     }
 
     // MARK: - Body
 
     var body: some View {
+        // Posters and trailer previews. Full streams stay gated on enableThirdPartyCatalog.
+        if AppConfig.Features.enableMoviePreviews || AppConfig.Features.enableThirdPartyCatalog {
+            moviesContent
+        } else {
+            UnavailableFullScreenView(
+                title: "Movies are coming soon",
+                message: "We're finalising licensing for our movie catalog. Check back soon!",
+                systemImage: "film",
+                onClose: { dismiss() }
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var moviesContent: some View {
         NavigationStack {
             ZStack {
                 Color(red: 13/255, green: 14/255, blue: 17/255).ignoresSafeArea()
@@ -110,7 +284,9 @@ struct MoviesView: View {
         }
         .task {
             rebuildCatalog()
+            async let publicDomain: Void = loadPublicDomainMovies()
             if remoteMovies.isEmpty { await initialFetch() }
+            await publicDomain
             bindLibrary()
         }
         .onChange(of: appState.currentUser?.id) { _ in bindLibrary() }
@@ -121,6 +297,12 @@ struct MoviesView: View {
                 guard !Task.isCancelled else { return }
                 debouncedSearchText = newValue
             }
+        }
+        .onChange(of: debouncedSearchText) { query in
+            Task { await performRemoteSearch(query: query) }
+        }
+        .onDisappear {
+            heroAdvanceTask?.cancel()
         }
     }
 
@@ -135,6 +317,10 @@ struct MoviesView: View {
                 switch selectedFilter {
                 case .all:
                     allTabContent
+                case .fullFilms:
+                    fullFilmsContent
+                case .unwatched:
+                    unwatchedFilmsContent
                 case .genre(let g):
                     genreGrid(for: g)
                 }
@@ -161,12 +347,52 @@ struct MoviesView: View {
                 continueWatchingRow
             }
 
+            if !publicDomainMovies.isEmpty {
+                movieRow(title: "Full Movies · Public Domain", movies: publicDomainMovies)
+            }
+
+            if !finishedPublicDomainMovies.isEmpty {
+                movieRow(title: "Finished Full Films", movies: finishedPublicDomainMovies)
+            }
+
+            ForEach(publicDomainGenreRows, id: \.title) { row in
+                movieRow(title: row.title, movies: row.movies)
+            }
+
+            ForEach(publicDomainDecadeRows, id: \.title) { row in
+                movieRow(title: row.title, movies: row.movies)
+            }
+
+            ForEach(publicDomainDirectorRows, id: \.title) { row in
+                movieRow(title: row.title, movies: row.movies)
+            }
+
+            if !publicDomainMovies.isEmpty {
+                loadMorePublicDomainButton
+            }
+
             if !myList.isEmpty {
                 movieRow(title: "My List", movies: myList)
             }
 
+            if !trendingNowMovies.isEmpty {
+                movieRow(title: "Trending Now", movies: trendingNowMovies)
+            }
+
+            if !newAndPopularMovies.isEmpty {
+                movieRow(title: "New & Popular", movies: newAndPopularMovies)
+            }
+
+            if !freeStreamingMovies.isEmpty {
+                movieRow(title: "Free to Stream", movies: freeStreamingMovies)
+            }
+
             if !topRatedMovies.isEmpty {
                 movieRow(title: "Top Rated", movies: topRatedMovies)
+            }
+
+            if !approvalSafeTrailers.isEmpty {
+                movieRow(title: "Blockbuster Trailers", movies: approvalSafeTrailers)
             }
 
             ForEach(MovieFilter.featuredGenres, id: \.self) { genre in
@@ -179,8 +405,19 @@ struct MoviesView: View {
             if !classicMovies.isEmpty {
                 movieRow(title: "Classic Cinema", movies: classicMovies)
             }
+
+            movieCatalogAttribution
         }
         .padding(.top, 8)
+    }
+
+    private var movieCatalogAttribution: some View {
+        Text("Blockbuster rows are official trailers. Full Movies · Public Domain plays complete films the Internet Archive marks as public domain. Other movie information may include TMDB metadata. This product uses the TMDB API but is not endorsed or certified by TMDB.")
+            .font(.system(size: 11))
+            .foregroundColor(.white.opacity(0.45))
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 20)
+            .accessibilityLabel("Movie catalog attribution for TMDB and YouTube trailers")
     }
 
     // MARK: - Header
@@ -298,6 +535,9 @@ struct MoviesView: View {
             }
             .padding(.bottom, 8)
         }
+        .onAppear { restartHeroAutoAdvance() }
+        .onChange(of: heroIndex) { _ in restartHeroAutoAdvance() }
+        .onChange(of: featuredMovies.count) { _ in restartHeroAutoAdvance() }
     }
 
     // MARK: - Continue Watching Row
@@ -439,10 +679,19 @@ struct MoviesView: View {
 
             if searchText.isEmpty {
                 searchSuggestions
-            } else if searchResults.isEmpty {
+            } else if searchResults.isEmpty && !isSearchingRemote {
                 emptyState(text: "No results for \u{201C}\(debouncedSearchText.isEmpty ? searchText : debouncedSearchText)\u{201D}")
                 Spacer()
             } else {
+                if isSearchingRemote && searchResults.isEmpty {
+                    HStack(spacing: 10) {
+                        ProgressView().tint(.white)
+                        Text("Searching catalog…")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(.white.opacity(0.7))
+                    }
+                    .padding(.top, 24)
+                }
                 ScrollView {
                     LazyVGrid(
                         columns: [GridItem(.adaptive(minimum: 110, maximum: 160), spacing: 12)],
@@ -511,16 +760,129 @@ struct MoviesView: View {
         HapticManager.shared.impact(style: .light)
     }
 
+    private var watchCatalog: [FreeMovie] { allMovies + publicDomainMovies }
+
+    private var loadMorePublicDomainButton: some View {
+        Button {
+            HapticManager.shared.impact(style: .medium)
+            Task { await loadMorePublicDomainMovies() }
+        } label: {
+            HStack(spacing: 8) {
+                if isLoadingMorePublicDomain {
+                    ProgressView().tint(.white)
+                }
+                Text(isLoadingMorePublicDomain ? "Loading films" : "Load more full films")
+                    .font(.system(size: 15, weight: .semibold))
+            }
+            .foregroundColor(.white)
+            .frame(maxWidth: .infinity)
+            .frame(height: 48)
+            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(PlainButtonStyle())
+        .disabled(isLoadingMorePublicDomain)
+        .padding(.horizontal, 16)
+        .accessibilityLabel("Load more public domain films")
+    }
+
     private func bindLibrary() {
         if let userId = appState.currentUser?.id {
             library.bind(userId: userId)
-            Task { await library.hydrateContinueWatching(userId: userId, catalog: allMovies) }
+            Task { await library.hydrateContinueWatching(userId: userId, catalog: watchCatalog) }
         } else {
-            library.refreshContinueWatching(from: allMovies)
+            library.refreshContinueWatching(from: watchCatalog)
+        }
+    }
+
+    private func restartHeroAutoAdvance() {
+        heroAdvanceTask?.cancel()
+        guard !reduceMotion, featuredMovies.count > 1, !showSearch else { return }
+        heroAdvanceTask = Task { [featuredCount = featuredMovies.count] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 7_000_000_000)
+                guard !Task.isCancelled else { break }
+                await MainActor.run {
+                    withAnimation(.spring(response: 0.45, dampingFraction: 0.88)) {
+                        heroIndex = (heroIndex + 1) % max(1, featuredCount)
+                    }
+                }
+            }
+        }
+    }
+
+    private func performRemoteSearch(query: String) async {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else {
+            await MainActor.run { remoteSearchHits = [] }
+            return
+        }
+
+        await MainActor.run { isSearchingRemote = true }
+        defer { Task { @MainActor in isSearchingRemote = false } }
+
+        async let archiveHits = ArchivePublicDomainService.search(query: trimmed, limit: 8)
+        try? await FreeCatalogService.shared.search(query: trimmed)
+        var hits = FreeCatalogService.shared.searchResults.map(\.toFreeMovie)
+        hits.append(contentsOf: await archiveHits)
+
+        if hits.count < 8, isTMDBConfigured {
+            let tmdb = (try? await TMDBService.shared.searchMoviesUS(query: trimmed, limit: 24)) ?? []
+            hits.append(contentsOf: tmdb)
+        }
+
+        let ranked = MovieCatalogRanking.sortedForDiscovery(hits)
+        let fullFilms = ranked.filter { $0.id.hasPrefix("ia-pd-") }
+        let other = ranked.filter { !$0.id.hasPrefix("ia-pd-") }
+        await MainActor.run {
+            remoteSearchHits = fullFilms + other
         }
     }
 
     // MARK: - Data Fetching
+
+    private func loadPublicDomainMovies() async {
+        let cached = ArchivePublicDomainService.cachedFilms()
+        if !cached.isEmpty {
+            await MainActor.run {
+                publicDomainMovies = cached
+                publicDomainPage = 2
+            }
+        }
+        let fresh = await ArchivePublicDomainService.fetchFeatureFilms(limit: 32)
+        guard !fresh.isEmpty else { return }
+        await MainActor.run {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                publicDomainMovies = mergePublicDomain(publicDomainMovies, with: fresh)
+                publicDomainPage = max(publicDomainPage, 2)
+            }
+            ArchivePublicDomainService.store(publicDomainMovies)
+            MovieCatalogStore.shared.replacePublicDomain(publicDomainMovies)
+            bindLibrary()
+        }
+    }
+
+    private func loadMorePublicDomainMovies() async {
+        let nextPage = publicDomainPage + 1
+        guard nextPage <= 12 else { return }
+        await MainActor.run { isLoadingMorePublicDomain = true }
+        let page = await ArchivePublicDomainService.fetchPage(nextPage, limit: 16)
+        await MainActor.run {
+            isLoadingMorePublicDomain = false
+            publicDomainPage = nextPage
+            guard !page.isEmpty else { return }
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                publicDomainMovies = mergePublicDomain(publicDomainMovies, with: page)
+            }
+            ArchivePublicDomainService.store(publicDomainMovies)
+            MovieCatalogStore.shared.replacePublicDomain(publicDomainMovies)
+            bindLibrary()
+        }
+    }
+
+    private func mergePublicDomain(_ current: [FreeMovie], with incoming: [FreeMovie]) -> [FreeMovie] {
+        var seen = Set(current.map(\.id))
+        return current + incoming.filter { seen.insert($0.id).inserted }
+    }
 
     private func initialFetch() async {
         guard isTMDBConfigured else {
@@ -535,25 +897,22 @@ struct MoviesView: View {
         // Pluto TV / Archive.org titles in FreeCatalogService provide fallback rows when
         // TMDB is unavailable — sampleMovies always ships as last-resort offline catalog.
         try? await svc.fetchTrending()
-        let mapped = svc.trending.map { $0.toFreeMovie }
+        var mapped = svc.trending.map { $0.toFreeMovie }
+
+        if mapped.isEmpty, isTMDBConfigured {
+            async let trending = TMDBService.shared.fetchTrendingMoviesWithTrailersUS(limit: 16)
+            async let popular = TMDBService.shared.fetchPopularWithTrailersUS(page: 1, limit: 20)
+            let fallback = (try? await trending) ?? []
+            let popularList = (try? await popular) ?? []
+            mapped = MovieCatalogRanking.deduped(fallback + popularList)
+        }
+
         await MainActor.run {
             withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-                let tmdb = mapped.filter { $0.id.hasPrefix("tmdb-") }.sorted(by: { $0.releaseDate > $1.releaseDate })
-                let others = mapped.filter { !$0.id.hasPrefix("tmdb-") }
-                remoteMovies = deduped(tmdb + others)
+                remoteMovies = MovieCatalogRanking.sortedForDiscovery(mapped)
             }
             rebuildCatalog()
             library.refreshContinueWatching(from: allMovies)
-        }
-    }
-
-    private func deduped(_ movies: [FreeMovie]) -> [FreeMovie] {
-        var seen = Set<String>()
-        return movies.filter { movie in
-            let key = "\(movie.id)|\(movie.title.lowercased())"
-            guard !seen.contains(key) else { return false }
-            seen.insert(key)
-            return movie.isAvailable && !movie.streamURL.isEmpty
         }
     }
 }
@@ -562,11 +921,15 @@ struct MoviesView: View {
 
 enum MovieFilter: Hashable {
     case all
+    case fullFilms
+    case unwatched
     case genre(FreeMovie.MovieGenre)
 
     var title: String {
         switch self {
         case .all: return "All"
+        case .fullFilms: return "Full Films"
+        case .unwatched: return "Unwatched"
         case .genre(let g): return g.shortTitle
         }
     }
@@ -577,7 +940,7 @@ enum MovieFilter: Hashable {
     ]
 
     static var allFilters: [MovieFilter] {
-        [.all] + featuredGenres.map { .genre($0) }
+        [.all, .fullFilms, .unwatched] + featuredGenres.map { .genre($0) }
     }
 }
 

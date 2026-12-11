@@ -3,7 +3,7 @@
 //  MyChannel
 //
 //  YouTube-parity horizontal filter chips for the Home feed.
-//  Chips: All · Music · Live · Gaming · News · Recently uploaded · Watched
+//  Chips: All · Music · Live · Gaming · News · Recently uploaded · Watched · New to you
 //
 
 import SwiftUI
@@ -15,8 +15,6 @@ enum HomeFilterChip: String, CaseIterable, Identifiable, Hashable {
     case live = "Live"
     case gaming = "Gaming"
     case news = "News"
-    case mixes = "Mixes"
-    case podcasts = "Podcasts"
     case recentlyUploaded = "Recently uploaded"
     case watched = "Watched"
     case newToYou = "New to you"
@@ -41,7 +39,7 @@ struct HomeFilterChipsBar: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
         }
-        .background(Color(.systemBackground))
+        .background(AppTheme.Colors.background)
     }
 
     @ViewBuilder
@@ -56,16 +54,16 @@ struct HomeFilterChipsBar: View {
         } label: {
             Text(chip.displayName)
                 .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
-                .foregroundColor(isSelected ? Color(.systemBackground) : .primary)
+                .foregroundColor(isSelected ? .white : AppTheme.Colors.textPrimary)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .background(
                     Capsule()
-                        .fill(isSelected ? Color.primary : Color(.systemGray6))
+                        .fill(isSelected ? AppTheme.Colors.textPrimary : AppTheme.Colors.surface)
                 )
                 .overlay(
                     Capsule()
-                        .stroke(Color.primary.opacity(isSelected ? 0 : 0.08), lineWidth: 0.5)
+                        .stroke(AppTheme.Colors.textPrimary.opacity(isSelected ? 0 : 0.08), lineWidth: 0.5)
                 )
         }
         .buttonStyle(.plain)

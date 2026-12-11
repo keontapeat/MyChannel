@@ -10,8 +10,11 @@ import FirebaseFirestore
 struct HomeView: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var featuredStore = FeaturedStore.shared
-    private let globalPlayer = GlobalVideoPlayerManager.shared
     @StateObject private var viewModel = HomeViewModel()
+    @StateObject private var chrome = HomeChromeOffset()
+    @StateObject private var catalogLoader = HomeCatalogLoader()
+    @ObservedObject private var network = NetworkManager.shared
+    @State private var showingOfflineDownloads = false
 
 
     // Route-driven presentation (fixes white screen when dismissing covers)
@@ -29,21 +32,6 @@ struct HomeView: View {
         return nil
     }
 
-    private var isRunningInPreview: Bool {
-        #if DEBUG
-        return ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
-        #else
-        return false
-        #endif
-    }
-    
-    // Check if current user is admin/owner
-    private var isAdmin: Bool {
-        guard let email = appState.currentUser?.email else { return false }
-        return email.lowercased() == "keontapeat@mychannel.live" || 
-               email.lowercased() == "keontapeat@gmail.com"
-    }
-
     var body: some View {
         GeometryReader { geo in
         NavigationStack {
@@ -57,21 +45,43 @@ struct HomeView: View {
                     .allowsHitTesting(true)
                     .zIndex(1)
 
-                // Featured manager removed - use Profile > Settings > Featured Videos instead
+                if !network.isConnected {
+                    VStack {
+                        OfflineWatchBanner {
+                            showingOfflineDownloads = true
+                        }
+                        .padding(.top, 96)
+                        Spacer()
+                    }
+                    .zIndex(2)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .sheet(isPresented: $showingOfflineDownloads) {
+                DownloadsView()
             }
         }
         .onAppear {
-            setupContent()
-            loadUserStories()
+            viewModel.reloadFeaturedContent()
+            viewModel.loadUserStories(appState: appState)
+            viewModel.startStoriesRealtimeSync(appState: appState)
             loadWatchHistoryFromFirestore()
+            guard !catalogLoader.hasLoadedPublicFeed else { return }
+            catalogLoader.hasLoadedPublicFeed = true
+            Task { await viewModel.fetchFeedVideos(refresh: true) }
         }
         .refreshable { await refreshContent() }
-        .onChange(of: appState.isAuthenticated) { newValue in
-            loadUserStories()
+        .onChange(of: appState.isAuthenticated) { _ in
+            viewModel.loadUserStories(appState: appState)
+            viewModel.startStoriesRealtimeSync(appState: appState)
         }
         .onChange(of: featuredStore.featured) { _ in
             // 🔥 React to featured video changes (add/remove)
-            setupContent()
+            viewModel.reloadFeaturedContent()
+        }
+        .onChange(of: viewModel.selectedHomeChip) { chip in
+            guard chip != .all, chip != .watched else { return }
+            Task { await viewModel.fetchFeedVideos() }
         }
         .sheet(isPresented: $viewModel.presentStoryCreator) {
             UltimateStoryCreatorView { story in
@@ -81,7 +91,7 @@ struct HomeView: View {
                 // Reload stories immediately
                 Task {
                     await MainActor.run {
-                        loadUserStories()
+                        viewModel.loadUserStories(appState: appState)
                     }
                     // Small delay to ensure database write completes
                     try? await Task.sleep(nanoseconds: 100_000_000) // 0.1 seconds
@@ -153,18 +163,22 @@ struct HomeView: View {
                     )
                 )
         }
+        .onDisappear {
+            viewModel.stopStoriesRealtimeSync()
+        }
         // Auto-scroll removed: hero section only changes on manual swipe
         .onReceive(NotificationCenter.default.publisher(for: .storiesDidChange)) { _ in
-            loadUserStories()
+            viewModel.loadUserStories(appState: appState)
         }
         // 🔥🔥🔥 YOUTUBE PARITY: When a video finishes uploading, the upload flow posts
         // "RefreshHomeFeed" with the new Video. Insert it at the top instantly (optimistic)
         // and reconcile with Firestore so the creator sees their post immediately — just
         // like YouTube. Falls back to a full refresh if no object is attached.
-        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("RefreshHomeFeed"))) { _ in
-            // Refresh featured + "New from creators" surfaces.
-            setupContent()
-            NotificationCenter.default.post(name: NSNotification.Name("RefreshHomeContentSections"), object: nil)
+        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("RefreshHomeFeed"))) { note in
+            if let video = note.object as? Video {
+                viewModel.insertUploadedVideoAtTop(video)
+            }
+            viewModel.reloadFeaturedContent()
         }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("OpenFullProfile"))) { notification in
             if let user = notification.object as? User {
@@ -176,13 +190,6 @@ struct HomeView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("ShowSwitchProfile"))) { _ in
             viewModel.showingSwitchProfile = true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("OpenVideoAnalytics"))) { notification in
-            // 🔥 OPEN CREATOR STUDIO: Navigate to analytics for specific video
-            if let video = notification.object as? Video {
-                // Navigate to Creator Studio with analytics tab selected
-                viewModel.route = .custom("creatorStudioAnalytics_\(video.id)")
-            }
         }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("OpenCreatorStudioDashboard"))) { _ in
             // Open full Creator Studio dashboard with current user
@@ -199,7 +206,7 @@ struct HomeView: View {
             )
         }
         .environment(\.adaptiveCardWidth, iPadLayout.videoCardWidth(in: geo))
-        .environment(\.horizontalSizeClass, .compact)
+        .environmentObject(catalogLoader)
         }
     }
     
@@ -209,7 +216,7 @@ struct HomeView: View {
     private var homeScrollView: some View {
         ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(spacing: 0) {
-                Color.clear.frame(height: 100)
+                Color.clear.frame(height: AppConfig.UI.homeHeaderScrollInset)
 
                 // 🔥 YOUTUBE PARITY: Filter chips bar
                 HomeFilterChipsBar(
@@ -218,58 +225,61 @@ struct HomeView: View {
                 )
                 .padding(.bottom, 8)
 
-                if viewModel.showingStories && (!viewModel.assetStories.isEmpty || appState.isAuthenticated) {
-                    AssetBouncyStoriesRow(
-                        stories: viewModel.assetStories,
-                        onStoryTap: { story in
-                            viewModel.route = .stories(story)
-                        },
-                        onAddStory: {
-                            HapticManager.shared.impact(style: .medium)
-                            showStoryCreator()
-                        },
-                        ns: storiesNS,
-                        activeHeroId: activeStoriesHeroId
+                if !network.isConnected {
+                    OfflineHomeDownloadsSection {
+                        showingOfflineDownloads = true
+                    }
+                }
+
+                if viewModel.selectedHomeChip == .all {
+                    if viewModel.showingStories && (!viewModel.assetStories.isEmpty || appState.isAuthenticated) {
+                        AssetBouncyStoriesRow(
+                            stories: viewModel.assetStories,
+                            onStoryTap: { story in
+                                viewModel.route = .stories(story)
+                            },
+                            onAddStory: {
+                                HapticManager.shared.impact(style: .medium)
+                                showStoryCreator()
+                            },
+                            ns: storiesNS,
+                            activeHeroId: activeStoriesHeroId
+                        )
+                        .zIndex(2)
+                        .padding(.bottom, 32)
+                    }
+
+                    MinimalHeroSection(
+                        featuredContent: viewModel.featuredContent,
+                        showLiveHeroPreviewInPreviews: true,
+                        onPlayVideo: openVideo,
+                        onAddToList: toggleWatchLater
                     )
-                    .zIndex(2)
-                    .padding(.bottom, 32)
+                    .padding(.bottom, 40)
+
+                    AIRecommendationsSection { video in
+                        openVideo(video)
+                    }
+                    .padding(.bottom, 24)
+
+                    homeContentSections
+                } else {
+                    homeChipFeed
                 }
 
-                MinimalHeroSection(
-                    featuredContent: viewModel.featuredContent,
-                    showLiveHeroPreviewInPreviews: true,
-                    onPlayVideo: openVideo,
-                    onAddToList: toggleWatchLater
-                )
-                .offset(y: viewModel.scrollOffset < 0 ? -viewModel.scrollOffset * 0.25 : 0)
-                .scaleEffect(viewModel.scrollOffset < 0 ? max(0.92, 1.0 + (viewModel.scrollOffset / 2500)) : 1.0)
-                .opacity(viewModel.scrollOffset < 0 ? max(0.4, 1.0 + (viewModel.scrollOffset / 800)) : 1.0)
-                .padding(.bottom, 40)
-
-                // 🔥 AI-POWERED RECOMMENDATIONS (NEW!)
-                AIRecommendationsSection { video in
-                    openVideo(video)
-                }
-                .padding(.bottom, 24)
-
-                homeContentSections
-
-                Color.clear.frame(height: 100)
+                Color.clear.frame(height: AppConfig.UI.homeTabBarScrollInset)
             }
         }
         .coordinateSpace(name: "scroll")
         .onScrollOffsetChange { offset in
-            // Clamp and lightly smooth to avoid jitter when snapping back to top
-            let clamped = max(-2000, min(2000, offset))
-            // Simple low-pass filter for smoother header updates
-            let alpha: CGFloat = 0.2
-            viewModel.scrollOffset = viewModel.scrollOffset + alpha * (clamped - viewModel.scrollOffset)
+            chrome.update(offset)
         }
     }
 
     @ViewBuilder
     private var homeContentSections: some View {
         MinimalContentSections(
+            creatorUploads: viewModel.feedVideos,
             onPlayVideo: { video in openVideo(video) },
             onSelectMovie: { movie in viewModel.route = .movie(movie) },
             onSeeAllFreeMovies: { _ in viewModel.route = .allMovies },
@@ -301,7 +311,7 @@ struct HomeView: View {
     @ViewBuilder
     private var homeHeader: some View {
         MinimalNavigationHeader(
-            scrollOffset: viewModel.scrollOffset,
+            chrome: chrome,
             onSearchTap: { viewModel.route = .search },
             onProfileTap: {
                 if appState.isAuthenticated {
@@ -339,12 +349,39 @@ struct HomeView: View {
             storiesDestination(for: story)
 
         case .allMovies:
-            MoviesView()
-                .environmentObject(appState)
+            // Posters and trailer previews. Full streams stay gated on enableThirdPartyCatalog.
+            if AppConfig.Features.enableMoviePreviews || AppConfig.Features.enableThirdPartyCatalog {
+                MoviesView()
+                    .environmentObject(appState)
+                    .onDisappear { self.viewModel.route = nil }
+            } else {
+                UnavailableFullScreenView(
+                    title: "Movies are coming soon",
+                    message: "We're finalising licensing for our movie catalog. Stay tuned.",
+                    systemImage: "film",
+                    onClose: { self.viewModel.route = nil }
+                )
                 .onDisappear { self.viewModel.route = nil }
+            }
 
         case .allLiveTV:
-            LiveTVChannelsView()
+            if AppConfig.Features.enableLiveTV {
+                LiveTVChannelsView()
+                    .environmentObject(appState)
+                    .background(Color(.systemBackground).ignoresSafeArea())
+                    .onDisappear { self.viewModel.route = nil }
+            } else {
+                // Never present a bare EmptyView here — SwiftUI still puts a full-screen
+                // cover on screen and `onAppear` does not fire on EmptyView, leaving the
+                // user on an undismissable blank screen (App Review 2.1(a)).
+                LiveStreamsView(onClose: { self.viewModel.route = nil })
+                    .environmentObject(appState)
+                    .background(Color(.systemBackground).ignoresSafeArea())
+                    .onDisappear { self.viewModel.route = nil }
+            }
+
+        case .allLiveStreams:
+            LiveStreamsView(onClose: { self.viewModel.route = nil })
                 .environmentObject(appState)
                 .background(Color(.systemBackground).ignoresSafeArea())
                 .onDisappear { self.viewModel.route = nil }
@@ -394,9 +431,13 @@ struct HomeView: View {
         let startIdx = sortedGroups.firstIndex(where: { group in
             group.stories.contains { $0.stableStoryId == tappedStoryId }
         }) ?? 0
+        let initialStoryIdx = sortedGroups.indices.contains(startIdx)
+            ? sortedGroups[startIdx].firstUnseenStoryIndex()
+            : 0
         AssetStoriesPagerView(
             userGroups: sortedGroups,
-            initialUserIndex: startIdx
+            initialUserIndex: startIdx,
+            initialStoryIndex: initialStoryIdx
         ) {
             self.viewModel.route = nil
         }
@@ -406,13 +447,7 @@ struct HomeView: View {
     @ViewBuilder
     private func customDestination(for id: String) -> some View {
         // Handle Creator Studio navigation
-        if id.starts(with: "creatorStudioAnalytics_") {
-            NavigationStack {
-                ComprehensiveCreatorStudioView()
-                    .environmentObject(appState)
-            }
-            .onDisappear { self.viewModel.route = nil }
-        } else if id == "creatorStudioDashboard" {
+        if id.starts(with: "creatorStudioAnalytics_") || id == "creatorStudioDashboard" {
             NavigationStack {
                 ComprehensiveCreatorStudioView()
                     .environmentObject(appState)
@@ -429,7 +464,10 @@ struct HomeView: View {
             ExploreHubView()
                 .onDisappear { self.viewModel.route = nil }
         } else if id == "topArtists" {
-            TopArtistsListView(onDismiss: { self.viewModel.route = nil })
+            TopArtistsListView(
+                onDismiss: { self.viewModel.route = nil },
+                sourceVideos: viewModel.feedVideos
+            )
                 .environmentObject(appState)
                 .background(Color(.systemBackground).ignoresSafeArea())
                 .onDisappear { self.viewModel.route = nil }
@@ -438,7 +476,10 @@ struct HomeView: View {
                 .background(Color(.systemBackground).ignoresSafeArea())
                 .onDisappear { self.viewModel.route = nil }
         } else if id == "topChannels" {
-            TopChannelsListView(onDismiss: { self.viewModel.route = nil })
+            TopChannelsListView(
+                onDismiss: { self.viewModel.route = nil },
+                sourceVideos: viewModel.feedVideos
+            )
                 .background(Color(.systemBackground).ignoresSafeArea())
                 .onDisappear { self.viewModel.route = nil }
         }
@@ -468,96 +509,14 @@ struct HomeView: View {
         }
     }
 
-    private func setupContent() {
-        // 🎯 FEATURE CARD = 10 ranked slots. FeaturedStore already returns videos
-        // sorted by priority (paid Feature Card slots #1–#10 first, then owner pins),
-        // so we must NOT reorder here.
-        //
-        // The Shot By Keonta intro is PERMANENTLY pinned at slot #1 — it is the
-        // owner's signature card and always rides at the top of the carousel.
-        // The ONLY thing that bumps it is a paid Feature Card booking that owns the
-        // #1 slot (the $5K top slot). The moment that paid #1 booking expires and
-        // nobody is already booked into #1, the intro automatically reclaims the
-        // top spot. Owner pins and lower paid slots (#2–#10) sit BEHIND the intro;
-        // they never hide it.
-        let totalSlots = FeatureSlotTier.totalSlots // 10
-        let intro = FeaturedStore.ownerIntroVideo() ?? shotByKeontaIntro()
-
-        // Rank-ordered featured videos (paid slots first), intro excluded so it
-        // isn't double-counted if it happens to also be pinned. Both the current
-        // and legacy intro IDs are excluded.
-        let introIds: Set<String> = [intro.id, FeaturedStore.ownerIntroVideoId, "shot_by_keonta_intro"]
-        let ranked = FeaturedStore.shared.toVideos().filter { !introIds.contains($0.id) }
-
-        // The intro shows at #1 UNLESS a paid booking owns the top slot. When the
-        // top slot is paid, that booking leads and the intro is hidden entirely
-        // until the slot frees up again.
-        let content: [Video]
-        if FeaturedStore.shared.isTopSlotPaid {
-            content = Array(ranked.prefix(totalSlots))
-        } else {
-            // Intro is always first; real featured content fills the slots behind it.
-            content = Array(([intro] + ranked).prefix(totalSlots))
-        }
-
-        viewModel.featuredContent = content
-        viewModel.heroVideoIndex = 0
-        
-        // ⚡ PRE-WARM: Touch the asset cache for every featured video so Firebase Storage
-        // starts downloading before the hero card renders — no cold-start lag on autoplay.
-        for video in content where !video.videoURL.isEmpty {
-            _ = LoopAssetCache.shared.asset(for: video.videoURL)
-        }
-        
-        print("📺 Featured content loaded: \(viewModel.featuredContent.count) videos (max \(totalSlots) slots, top slot paid: \(FeaturedStore.shared.isTopSlotPaid))")
-    }
-    
-    // 🔥 Shot By Keonta intro video - Streams from Firebase Storage
-    private func shotByKeontaIntro() -> Video {
-        let currentUser = AppState.shared.currentUser ?? AuthenticationManager.shared.currentUser
-        let keontaUser = currentUser ?? User(
-            id: "sbkeonta_owner",
-            username: "sbkeonta_",
-            displayName: "Shot By Keonta",
-            email: "keontapeat@mychannel.live",
-            profileImageURL: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
-            isVerified: true,
-            isCreator: true
-        )
-
-        let videoURL = "https://firebasestorage.googleapis.com/v0/b/mychannel-ca26d.firebasestorage.app/o/Shot%20By%20Keonta%20Intro%204k.MP4?alt=media&token=88e366e2-efde-4631-9707-d7e9fadc9568"
-        let poster = "asset://ShotByKeontaThumbnail"
-
-        return Video(
-            id: FeaturedStore.ownerIntroVideoId,
-            title: "Shot By Keonta",
-            description: "Professional videography & content creation",
-            thumbnailURL: poster,
-            videoURL: videoURL,
-            duration: 11,
-            viewCount: 1_500_000,
-            likeCount: 85_000,
-            creator: keontaUser,
-            category: .entertainment,
-            tags: ["intro", "keonta", "mychannel"],
-            isPublic: true,
-            quality: [.quality720p, .quality1080p, .quality2160p],
-            aspectRatio: .landscape,
-            isLiveStream: false,
-            contentSource: .userUploaded,
-            externalID: nil,
-            isVerified: true
-        )
-    }
-
     private func refreshContent() async {
         viewModel.isRefreshing = true
         
         // 1. Reload featured content
-        setupContent()
+        viewModel.reloadFeaturedContent()
         
         // 2. Reload stories
-        loadUserStories()
+        viewModel.loadUserStories(appState: appState)
         
         // 3. Reload watch history + collections from Firestore in parallel
         if let userId = appState.currentUser?.id {
@@ -574,165 +533,11 @@ struct HomeView: View {
         
         // 4. Notify Continue Watching and other sections to refresh
         NotificationCenter.default.post(name: .videoProgressUpdated, object: nil)
+        await viewModel.fetchFeedVideos(refresh: true)
         
         viewModel.isRefreshing = false
     }
     
-    private func loadUserStories() {
-        // Clear existing stories first
-        viewModel.assetStories = []
-        viewModel.allAssetStories = []
-        
-        // Don't show stories for unauthenticated users - keep it clean like YouTube
-        guard appState.isAuthenticated, let currentUser = appState.currentUser else {
-            return
-        }
-        
-        Task { @MainActor in
-            print("📖 [HomeView] loadUserStories started for user: \(currentUser.username) (id: \(currentUser.id))")
-            try? await StorySeenTracker.shared.fetchSeen(userId: currentUser.id)
-            try? await StorySeenTracker.shared.clearExpired(userId: currentUser.id)
-            var collected: [AssetStory] = []
-            let blockedUserIds = await loadBlockedUserIds(for: currentUser.id)
-
-            // 1. Load current user's own stories
-            if let mine = try? await DatabaseService.shared.fetchStoriesByCreator(creatorId: currentUser.id), !mine.isEmpty {
-                print("📖 [HomeView] Found \(mine.count) own stories")
-                let mapped = mine.map { s -> AssetStory in
-                    let media: AssetMedia = (s.mediaType == .video) ? .video(s.mediaURL) : .image(s.mediaURL)
-                    return AssetStory(media: media, username: currentUser.username, authorImageName: currentUser.profileImageURL ?? "", creatorId: currentUser.id, originalStoryId: s.id, isCloseFriends: s.isCloseFriends)
-                }
-                collected.append(contentsOf: mapped)
-            } else {
-                print("📖 [HomeView] No own stories found")
-            }
-
-            // 2. Load stories from followed creators
-            if !appState.subscriptions.isEmpty {
-                let followed = Array(appState.subscriptions)
-                print("📖 [HomeView] Fetching stories from \(followed.count) followed creators")
-                if let stories = try? await DatabaseService.shared.fetchActiveStoriesForCreators(followed), !stories.isEmpty {
-                    let filtered = stories.filter { shouldIncludeStory($0, currentUserId: currentUser.id, blockedUserIds: blockedUserIds) }
-                    let creatorIds = Set(filtered.map { $0.creatorId })
-                    let userMap: [String: User] = await withTaskGroup(of: (String, User?).self) { group in
-                        for cid in creatorIds {
-                            group.addTask { (cid, try? await UserFirestoreService.shared.fetchUser(id: cid)) }
-                        }
-                        var result: [String: User] = [:]
-                        for await (cid, u) in group { result[cid] = u }
-                        return result
-                    }
-                    for s in filtered {
-                        let media: AssetMedia = (s.mediaType == .video) ? .video(s.mediaURL) : .image(s.mediaURL)
-                        let u = userMap[s.creatorId]
-                        collected.append(AssetStory(media: media, username: u?.username ?? s.creatorId, authorImageName: u?.profileImageURL ?? "", creatorId: s.creatorId, originalStoryId: s.id, isCloseFriends: s.isCloseFriends))
-                    }
-                }
-            } else {
-                print("📖 [HomeView] No subscriptions — skipping followed stories")
-            }
-
-            // 3. If no stories from others, fetch all active stories for discovery
-            let hasOtherStories = collected.contains { $0.username.lowercased() != currentUser.username.lowercased() }
-            if !hasOtherStories {
-                print("📖 [HomeView] No stories from others — fetching all active stories")
-                if let allStories = try? await DatabaseService.shared.fetchAllActiveStories(limit: 24), !allStories.isEmpty {
-                    print("📖 [HomeView] Got \(allStories.count) stories from fetchAllActiveStories")
-                    let filtered = allStories.filter { shouldIncludeStory($0, currentUserId: currentUser.id, blockedUserIds: blockedUserIds) }
-                    let creatorIds = Set(filtered.map { $0.creatorId })
-                    let userMap: [String: User] = await withTaskGroup(of: (String, User?).self) { group in
-                        for cid in creatorIds {
-                            group.addTask { (cid, try? await UserFirestoreService.shared.fetchUser(id: cid)) }
-                        }
-                        var result: [String: User] = [:]
-                        for await (cid, u) in group { result[cid] = u }
-                        return result
-                    }
-                    for s in filtered {
-                        let media: AssetMedia = (s.mediaType == .video) ? .video(s.mediaURL) : .image(s.mediaURL)
-                        let u = userMap[s.creatorId]
-                        collected.append(AssetStory(media: media, username: u?.username ?? s.creatorId, authorImageName: u?.profileImageURL ?? "", creatorId: s.creatorId, originalStoryId: s.id, isCloseFriends: s.isCloseFriends))
-                    }
-                }
-            }
-
-            collected = orderedStoriesForTray(collected, currentUserId: currentUser.id)
-            // Store ALL stories (multiple per user) for the pager
-            self.viewModel.allAssetStories = collected
-            // Store one-per-user for the bubble row (most recent first per user)
-            self.viewModel.assetStories = uniqueStoriesPerUser(collected)
-            print("✅ [HomeView] loadUserStories complete — \(self.viewModel.allAssetStories.count) total stories, \(self.viewModel.assetStories.count) user bubbles")
-        }
-    }
-
-    /// Returns one representative story per user (first occurrence, which is the most recent)
-    private func uniqueStoriesPerUser(_ input: [AssetStory]) -> [AssetStory] {
-        var seen = Set<String>()
-        var out: [AssetStory] = []
-        for s in input {
-            let key = s.creatorId.isEmpty ? s.username.lowercased() : s.creatorId
-            if seen.insert(key).inserted { out.append(s) }
-        }
-        return out
-    }
-
-    private func orderedStoriesForTray(_ stories: [AssetStory], currentUserId: String) -> [AssetStory] {
-        let deduped = dedupeStories(stories)
-        let seen = StorySeenTracker.shared.seenStoryIds
-        return deduped.sorted { lhs, rhs in
-            let lhsOwn = lhs.creatorId == currentUserId
-            let rhsOwn = rhs.creatorId == currentUserId
-            if lhsOwn != rhsOwn { return lhsOwn }
-
-            let lhsSeen = seen.contains(lhs.stableStoryId)
-            let rhsSeen = seen.contains(rhs.stableStoryId)
-            if lhsSeen != rhsSeen { return !lhsSeen }
-
-            return lhs.username.localizedCaseInsensitiveCompare(rhs.username) == .orderedAscending
-        }
-    }
-
-    private func dedupeStories(_ stories: [AssetStory]) -> [AssetStory] {
-        var seenIds = Set<String>()
-        return stories.filter { story in
-            seenIds.insert(story.stableStoryId).inserted
-        }
-    }
-
-    private func shouldIncludeStory(_ story: Story, currentUserId: String, blockedUserIds: Set<String>) -> Bool {
-        guard !story.isExpired else { return false }
-        guard !blockedUserIds.contains(story.creatorId) else { return false }
-
-        let audience = (story.audience ?? "public").lowercased()
-        if story.creatorId == currentUserId { return true }
-
-        switch audience {
-        case "public", "friends":
-            return true
-        case "close", "closefriends", "close_friends":
-            return appState.subscriptions.contains(story.creatorId)
-        default:
-            return audience.isEmpty || audience == "public"
-        }
-    }
-
-    private func loadBlockedUserIds(for userId: String) async -> Set<String> {
-        #if canImport(FirebaseFirestore)
-        do {
-            let snapshot = try await Firestore.firestore()
-                .collection("users")
-                .document(userId)
-                .collection("blockedUsers")
-                .getDocuments()
-            return Set(snapshot.documents.map { $0.documentID })
-        } catch {
-            print("⚠️ [HomeView] Failed to load blocked users for stories: \(error.localizedDescription)")
-        }
-        #endif
-        return []
-    }
-    
-
     // MARK: - Action Methods
     private func showStoryCreator() {
         viewModel.presentStoryCreator = true
@@ -756,55 +561,65 @@ struct HomeView: View {
     }
 
     private func openVideo(_ video: Video) {
-        viewModel.route = .video(video)
-    }
-
-    // 🔥 YOUTUBE PARITY: Handle Home chip filter taps
-    private func handleHomeChipTap(_ chip: HomeFilterChip) {
-        switch chip {
-        case .all:
-            break // Default home view, no navigation
-        case .music:
-            viewModel.route = .custom("musicHub")
-        case .live:
-            viewModel.route = .allLiveTV
-        case .gaming:
-            viewModel.route = .custom("exploreHub")
-        case .news, .mixes, .podcasts, .newToYou:
-            viewModel.route = .trending // Surface curated content for now
-        case .recentlyUploaded:
-            viewModel.route = .trending
-        case .watched:
-            NotificationCenter.default.post(name: .openFullHistory, object: nil)
+        if video.id == HomeViewModel.newUserWelcomeVideoId {
+            viewModel.markWelcomeFeaturedSeen()
         }
-    }
+        NotificationCenter.default.post(name: NSNotification.Name("LivePreviewsShouldPause"), object: nil)
 
-    // MARK: - ULTRA-THERMONUCLEAR FAB 🔥💥😤
-    private var thermonuclearFAB: some View {
-        VStack {
-            Spacer()
-            
-            HStack {
-                Spacer()
-                
-                Button {
-                    HapticManager.shared.impact(style: .heavy)
-                    viewModel.showingFeaturedManager = true
-                } label: {
-                    UltraThermonuclearFABContent()
-                }
-                .padding(.trailing, 20)
-                .padding(.bottom, 100) // Above tab bar
+        let trimmed = video.videoURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            Task {
+                let resolved = await viewModel.resolveVideoForPlayback(video)
+                await MainActor.run { viewModel.route = .video(resolved) }
             }
+            return
         }
-        .allowsHitTesting(true)
-        .zIndex(999)
+        DispatchQueue.main.async {
+            viewModel.route = .video(video)
+        }
+    }
+
+    private func handleHomeChipTap(_ chip: HomeFilterChip) {
+        guard chip != .all else { return }
+        guard chip != .watched else { return }
+        guard viewModel.feedVideos.isEmpty else { return }
+        Task { await viewModel.fetchFeedVideos(refresh: true) }
+    }
+
+    @ViewBuilder
+    private var homeChipFeed: some View {
+        let videos = viewModel.videos(for: viewModel.selectedHomeChip, history: appState.watchHistory)
+        if videos.isEmpty && viewModel.isLoadingFeed {
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 48)
+        } else if videos.isEmpty {
+            VStack(spacing: 8) {
+                Text("Nothing in \(viewModel.selectedHomeChip.displayName) yet")
+                    .font(.system(size: 16, weight: .semibold))
+                Text("Pull to refresh, or switch back to All.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 48)
+            .accessibilityElement(children: .combine)
+        } else {
+            LazyVStack(spacing: 20) {
+                ForEach(videos) { video in
+                    MinimalVideoCard(video: video, action: { openVideo(video) }, useLivePreview: false, cardWidth: nil)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .onAppear {
+                            guard video.id == videos.last?.id else { return }
+                            guard viewModel.selectedHomeChip != .watched else { return }
+                            Task { await viewModel.fetchFeedVideos() }
+                        }
+                }
+            }
+            .padding(.top, 8)
+        }
     }
 }
-
-
-
-
-
 
 // ⚡ All section/card components extracted to HomeViewComponents.swift

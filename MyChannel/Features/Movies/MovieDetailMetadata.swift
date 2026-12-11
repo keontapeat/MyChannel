@@ -76,6 +76,9 @@ struct MovieDetailMetadataGrid: View {
                 MovieDetailMetadataCard("Language", movie.language, "globe")
                 MovieDetailMetadataCard("Country", movie.country, "flag.fill")
                 MovieDetailMetadataCard("Source", movie.streamingSource.displayName, "tv.fill")
+                if movie.id.hasPrefix("ia-pd-") {
+                    MovieDetailMetadataCard("Rights", "Public domain", "checkmark.seal.fill")
+                }
             }
         }
     }

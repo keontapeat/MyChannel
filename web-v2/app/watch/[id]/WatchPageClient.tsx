@@ -14,6 +14,7 @@ import {
   recordSessionWatchTime,
 } from '@/lib/firebase/video-engagement';
 import {requestPlaybackSession, playbackDenialMessage, type PlaybackSession} from '@/lib/playback-session';
+import { recordThumbnailClick } from '@/lib/thumbnail-experiment';
 import {
   isRecommendationEligible,
   safeImageUrl,
@@ -363,6 +364,7 @@ export default function WatchPageClient({ videoId: initialVideoId }: WatchPageCl
     currentPlaybackTimeRef.current = 0;
     accumulatedWatchSecondsRef.current = 0;
     lastReportedWatchSecondsRef.current = 0;
+    void recordThumbnailClick(videoId);
   }, [videoId]);
 
   // Load metadata and require a server-authorized manifest before mounting a player.

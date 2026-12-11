@@ -622,52 +622,74 @@ class EndScreenEditorViewModel: ObservableObject {
         isLoading = true
         defer { isLoading = false }
         
-        // Load from Firestore
         #if canImport(FirebaseFirestore)
         let db = Firestore.firestore()
         do {
-            let doc = try await db.collection("videos").document(video.id).collection("end-screen").document("config").getDocument()
-            if let data = doc.data(),
+            let snap = try await db.collection("endScreens").document(video.id).collection("elements").getDocuments()
+            if !snap.documents.isEmpty {
+                elements = snap.documents.compactMap { decodeElement($0.data(), documentId: $0.documentID) }
+                return
+            }
+            let legacy = try await db.collection("videos").document(video.id).collection("end-screen").document("config").getDocument()
+            if let data = legacy.data(),
                let elementsData = data["elements"] as? [[String: Any]] {
-                elements = elementsData.compactMap { decodeElement($0) }
+                elements = elementsData.compactMap { decodeElement($0, documentId: $0["id"] as? String) }
             }
         } catch {
             print("❌ [EndScreen] Failed to load: \(error)")
         }
         #endif
     }
-    
+
     func saveEndScreen() async {
         #if canImport(FirebaseFirestore)
         let db = Firestore.firestore()
-        
-        let elementsData = elements.map { element -> [String: Any] in
-            var data: [String: Any] = [
-                "id": element.id,
-                "type": element.type.rawValue,
-                "positionX": element.position.x,
-                "positionY": element.position.y,
-                "sizeWidth": element.size.width,
-                "sizeHeight": element.size.height,
-                "startTime": element.startTime,
-                "endTime": element.endTime
-            ]
-            
-            if let videoId = element.linkedVideoId { data["linkedVideoId"] = videoId }
-            if let playlistId = element.linkedPlaylistId { data["linkedPlaylistId"] = playlistId }
-            if let channelId = element.linkedChannelId { data["linkedChannelId"] = channelId }
-            if let url = element.linkURL { data["linkURL"] = url }
-            if let title = element.linkTitle { data["linkTitle"] = title }
-            
-            return data
+        let collectionRef = db.collection("endScreens").document(video.id).collection("elements")
+        do {
+            let existing = try await collectionRef.getDocuments()
+            let batch = db.batch()
+            var keep = Set<String>()
+            for element in elements {
+                let ref = collectionRef.document(element.id)
+                keep.insert(element.id)
+                var data: [String: Any] = [
+                    "type": element.type.rawValue,
+                    "startTime": element.startTime,
+                    "duration": max(5, element.endTime - element.startTime),
+                    "endTime": element.endTime,
+                    "posX": element.position.x,
+                    "posY": element.position.y,
+                    "positionX": element.position.x,
+                    "positionY": element.position.y,
+                    "sizeWidth": element.size.width,
+                    "sizeHeight": element.size.height,
+                    "videoId": video.id,
+                    "updatedAt": FieldValue.serverTimestamp()
+                ]
+                if let videoId = element.linkedVideoId {
+                    data["targetVideoId"] = videoId
+                    data["linkedVideoId"] = videoId
+                }
+                if let playlistId = element.linkedPlaylistId {
+                    data["playlistId"] = playlistId
+                    data["linkedPlaylistId"] = playlistId
+                }
+                if let channelId = element.linkedChannelId {
+                    data["channelId"] = channelId
+                    data["linkedChannelId"] = channelId
+                }
+                if let url = element.linkURL { data["linkURL"] = url }
+                if let title = element.linkTitle { data["linkTitle"] = title }
+                batch.setData(data, forDocument: ref)
+            }
+            for document in existing.documents where !keep.contains(document.documentID) {
+                batch.deleteDocument(document.reference)
+            }
+            try await batch.commit()
+            print("✅ [EndScreen] Saved \(elements.count) elements")
+        } catch {
+            print("❌ [EndScreen] Failed to save: \(error)")
         }
-        
-        try? await db.collection("videos").document(video.id).collection("end-screen").document("config").setData([
-            "elements": elementsData,
-            "updatedAt": FieldValue.serverTimestamp()
-        ])
-        
-        print("✅ [EndScreen] Saved \(elements.count) elements")
         #endif
     }
     
@@ -696,28 +718,33 @@ class EndScreenEditorViewModel: ObservableObject {
         HapticManager.shared.impact(style: .medium)
     }
     
-    private func decodeElement(_ data: [String: Any]) -> EditorEndScreenElement? {
-        guard let id = data["id"] as? String,
+    private func decodeElement(_ data: [String: Any], documentId: String?) -> EditorEndScreenElement? {
+        func number(_ key: String) -> Double? {
+            if let value = data[key] as? Double { return value }
+            if let value = data[key] as? Int { return Double(value) }
+            if let value = data[key] as? NSNumber { return value.doubleValue }
+            return nil
+        }
+        guard let id = (data["id"] as? String) ?? documentId,
               let typeRaw = data["type"] as? String,
               let type = EditorEndScreenElementType(rawValue: typeRaw),
-              let posX = data["positionX"] as? Double,
-              let posY = data["positionY"] as? Double,
-              let sizeW = data["sizeWidth"] as? Double,
-              let sizeH = data["sizeHeight"] as? Double,
-              let startTime = data["startTime"] as? Double,
-              let endTime = data["endTime"] as? Double
+              let posX = number("positionX") ?? number("posX"),
+              let posY = number("positionY") ?? number("posY"),
+              let startTime = number("startTime")
         else { return nil }
-        
+        let duration = number("duration") ?? 20
+        let endTime = number("endTime") ?? (startTime + duration)
+
         return EditorEndScreenElement(
             id: id,
             type: type,
             position: CGPoint(x: posX, y: posY),
-            size: CGSize(width: sizeW, height: sizeH),
+            size: CGSize(width: number("sizeWidth") ?? 0.25, height: number("sizeHeight") ?? 0.2),
             startTime: startTime,
             endTime: endTime,
-            linkedVideoId: data["linkedVideoId"] as? String,
-            linkedPlaylistId: data["linkedPlaylistId"] as? String,
-            linkedChannelId: data["linkedChannelId"] as? String,
+            linkedVideoId: (data["linkedVideoId"] as? String) ?? (data["targetVideoId"] as? String),
+            linkedPlaylistId: (data["linkedPlaylistId"] as? String) ?? (data["playlistId"] as? String),
+            linkedChannelId: (data["linkedChannelId"] as? String) ?? (data["channelId"] as? String),
             linkURL: data["linkURL"] as? String,
             linkTitle: data["linkTitle"] as? String
         )

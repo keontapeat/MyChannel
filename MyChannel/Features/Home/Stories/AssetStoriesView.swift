@@ -9,8 +9,18 @@ struct AssetStory: Identifiable, Equatable {
     var creatorId: String = ""
     var originalStoryId: String? = nil
     var isCloseFriends: Bool = false
+    var createdAt: Date = Date()
 
-    init(id: String = UUID().uuidString, media: AssetMedia, username: String, authorImageName: String, creatorId: String = "", originalStoryId: String? = nil, isCloseFriends: Bool = false) {
+    init(
+        id: String = UUID().uuidString,
+        media: AssetMedia,
+        username: String,
+        authorImageName: String,
+        creatorId: String = "",
+        originalStoryId: String? = nil,
+        isCloseFriends: Bool = false,
+        createdAt: Date = Date()
+    ) {
         self.id = originalStoryId ?? id
         self.media = media
         self.username = username
@@ -18,6 +28,7 @@ struct AssetStory: Identifiable, Equatable {
         self.creatorId = creatorId
         self.originalStoryId = originalStoryId
         self.isCloseFriends = isCloseFriends
+        self.createdAt = createdAt
     }
 }
 
@@ -54,13 +65,24 @@ struct UserStoryGroup: Identifiable {
         
         return order.compactMap { key in
             guard let entry = dict[key] else { return nil }
+            let chronological = entry.stories.sorted { $0.createdAt < $1.createdAt }
             return UserStoryGroup(
                 id: key,
                 username: entry.username,
                 authorImageName: entry.image,
-                stories: entry.stories
+                stories: chronological
             )
         }
+    }
+
+    /// Index of the first unseen story in this group (Instagram opens here).
+    @MainActor
+    func firstUnseenStoryIndex() -> Int {
+        let seen = StorySeenTracker.shared.seenStoryIds
+        if let idx = stories.firstIndex(where: { !seen.contains($0.stableStoryId) }) {
+            return idx
+        }
+        return max(0, stories.count - 1)
     }
     
     /// Sort groups: unseen first, then seen (Instagram ordering)
@@ -69,6 +91,18 @@ struct UserStoryGroup: Identifiable {
         let unseen = groups.filter { !$0.isSeen }
         let seen = groups.filter { $0.isSeen }
         return unseen + seen
+    }
+
+    /// Returns a copy with one story removed, or `nil` if the group becomes empty.
+    func removingStory(stableStoryId: String) -> UserStoryGroup? {
+        let nextStories = stories.filter { $0.stableStoryId != stableStoryId }
+        guard !nextStories.isEmpty else { return nil }
+        return UserStoryGroup(
+            id: id,
+            username: username,
+            authorImageName: authorImageName,
+            stories: nextStories
+        )
     }
 }
 

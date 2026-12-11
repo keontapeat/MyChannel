@@ -52,33 +52,11 @@ class VoiceCloneDubbingViewModel: ObservableObject {
             "Tahitian", "Chamorro", "Palauan", "Marshallese", "Yapese"
         ].sorted()
         
-        // Mock data
-        totalDubbedVideos = 24
-        activeLanguages = 12
-        internationalViews = "2.4M"
-        voiceQuality = 85
-        
-        // Load dubbed videos from Firestore
-        dubbedVideos = [
-            DubbedVideo(
-                id: "1",
-                videoId: "v1",
-                title: "How to Build a Successful YouTube Channel",
-                thumbnailURL: "",
-                languages: ["Spanish", "French", "German", "Italian", "Portuguese"],
-                totalViews: 458000,
-                dubbedAt: Date().addingTimeInterval(-86400 * 7)
-            ),
-            DubbedVideo(
-                id: "2",
-                videoId: "v2",
-                title: "My Morning Routine for Maximum Productivity",
-                thumbnailURL: "",
-                languages: ["Japanese", "Korean", "Chinese (Mandarin)"],
-                totalViews: 234000,
-                dubbedAt: Date().addingTimeInterval(-86400 * 14)
-            )
-        ]
+        totalDubbedVideos = 0
+        activeLanguages = 0
+        internationalViews = "0"
+        voiceQuality = 0
+        dubbedVideos = []
     }
 }
 

@@ -15,6 +15,9 @@ import FirebaseFirestore
 #if canImport(FirebaseAuth)
 import FirebaseAuth
 #endif
+#if canImport(FirebaseStorage)
+import FirebaseStorage
+#endif
 
 // MARK: - Database Service
 @MainActor
@@ -189,8 +192,44 @@ class DatabaseService: ObservableObject {
     func deleteStory(id: String) async throws {
         #if canImport(FirebaseFirestore)
         let db = Firestore.firestore()
-        try await db.collection("stories").document(id).delete()
-        print("✅ [DatabaseService] Deleted story \(id) from Firestore")
+        let storyRef = db.collection("stories").document(id)
+        let snapshot = try await storyRef.getDocument()
+        guard snapshot.exists else {
+            userDefaults.removeObject(forKey: "story_\(id)")
+            return
+        }
+        let data = snapshot.data() ?? [:]
+        let mediaURL = data["mediaURL"] as? String
+        let thumbnailURL = data["thumbnail"] as? String
+        let creatorId = data["creatorId"] as? String ?? ""
+
+        try await purgeStoryEngagementData(storyId: id, storyRef: storyRef)
+
+        try await storyRef.delete()
+
+        let viewsRef = db.collection("story_views").document(id)
+        try await deleteFirestoreSubcollectionFully(viewsRef.collection("viewers"))
+        try? await viewsRef.delete()
+
+        await deleteFlatStoryRecords(storyId: id, collection: "story_replies", field: "storyId")
+        await deleteFlatStoryRecords(storyId: id, collection: "story_shares", field: "storyId")
+        await deleteFlatStoryRecords(storyId: id, collection: "story_reports", field: "storyId")
+        await deleteCollectionGroupRecords(storyId: id, group: "liked_stories", field: "storyId")
+
+        if !creatorId.isEmpty {
+            await StoryHighlightsService.shared.removeStoryFromAllHighlights(storyId: id, creatorId: creatorId)
+            await reconcileStoryCollectionAfterRemoval(creatorId: creatorId, removedStoryId: id)
+        }
+
+        if let mediaURL {
+            await deleteFirebaseStorageIfOwned(urlString: mediaURL)
+        }
+        if let thumbnailURL, thumbnailURL != mediaURL {
+            await deleteFirebaseStorageIfOwned(urlString: thumbnailURL)
+        }
+
+        userDefaults.removeObject(forKey: "story_\(id)")
+        print("✅ [DatabaseService] Deleted story \(id) from Firestore (+ deep cleanup)")
         #else
         print("⚠️ [DatabaseService] Cannot delete story: Firestore unavailable")
         #endif
@@ -199,13 +238,56 @@ class DatabaseService: ObservableObject {
     func archiveStory(id: String) async throws {
         #if canImport(FirebaseFirestore)
         let db = Firestore.firestore()
-        try await db.collection("stories").document(id).updateData(["archived": true, "status": "archived"])
+        let storyRef = db.collection("stories").document(id)
+        let snapshot = try await storyRef.getDocument()
+        let creatorId = snapshot.data()?["creatorId"] as? String ?? ""
+
+        try await storyRef.updateData([
+            "archived": true,
+            "status": "archived",
+            "archivedAt": FieldValue.serverTimestamp()
+        ])
+
+        if !creatorId.isEmpty {
+            await reconcileStoryCollectionAfterRemoval(creatorId: creatorId, removedStoryId: id)
+        }
         print("✅ [DatabaseService] Archived story \(id)")
         #else
         print("⚠️ [DatabaseService] Cannot archive story: Firestore unavailable")
         #endif
     }
-    
+
+    struct CreatorStoryArchivePage {
+        let stories: [Story]
+        let manuallyArchivedIds: Set<String>
+    }
+
+    /// Expired or manually archived stories for the creator archive sheet (newest first).
+    func fetchCreatorStoryArchive(creatorId: String) async throws -> CreatorStoryArchivePage {
+        var stories: [Story] = []
+        var manuallyArchivedIds: Set<String> = []
+        #if canImport(FirebaseFirestore)
+        let db = Firestore.firestore()
+        let snapshot = try await db.collection("stories")
+            .whereField("creatorId", isEqualTo: creatorId)
+            .getDocuments()
+        for doc in snapshot.documents {
+            guard let story = storyFromFirestoreDoc(doc) else { continue }
+            let isArchived = doc.data()["archived"] as? Bool == true
+            if isArchived || story.isExpired {
+                stories.append(story)
+                if isArchived {
+                    manuallyArchivedIds.insert(story.id)
+                }
+            }
+        }
+        #endif
+        return CreatorStoryArchivePage(
+            stories: stories.sorted { $0.createdAt > $1.createdAt },
+            manuallyArchivedIds: manuallyArchivedIds
+        )
+    }
+
     func fetchStoriesByCreator(creatorId: String, includeExpired: Bool = false) async throws -> [Story] {
         var stories: [Story] = []
 
@@ -366,6 +448,9 @@ class DatabaseService: ObservableObject {
         let backgroundColor = d["backgroundColor"] as? String
         let textColor = d["textColor"] as? String
         let audience = d["audience"] as? String ?? "public"
+        let audienceLower = audience.lowercased()
+        let isCloseFriends = d["isCloseFriends"] as? Bool
+            ?? ["close", "closefriends", "close_friends"].contains(audienceLower)
 
         // Parse rich interactive content (Instagram parity)
         let music = parseStoryMusic(d["music"])
@@ -387,6 +472,7 @@ class DatabaseService: ObservableObject {
             isViewed: false,
             thumbnail: d["thumbnail"] as? String,
             isLive: d["isLive"] as? Bool ?? false,
+            isCloseFriends: isCloseFriends,
             backgroundColor: backgroundColor,
             textColor: textColor,
             music: music,
@@ -395,6 +481,30 @@ class DatabaseService: ObservableObject {
             links: links,
             audience: audience
         )
+    }
+
+    /// Load specific story documents by ID (highlights, deep links). Skips missing/expired unless requested.
+    func fetchStories(byIds ids: [String], includeExpired: Bool = true) async -> [Story] {
+        guard !ids.isEmpty else { return [] }
+        var stories: [Story] = []
+        #if canImport(FirebaseFirestore)
+        let db = Firestore.firestore()
+        for id in ids {
+            guard let doc = try? await db.collection("stories").document(id).getDocument(),
+                  doc.exists,
+                  let story = storyFromFirestoreData(doc.data() ?? [:], id: doc.documentID) else {
+                continue
+            }
+            let isArchived = doc.data()?["archived"] as? Bool == true
+            if isArchived { continue }
+            if !includeExpired && story.isExpired { continue }
+            stories.append(story)
+        }
+        #endif
+        let order = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
+        return stories.sorted {
+            (order[$0.id] ?? Int.max) < (order[$1.id] ?? Int.max)
+        }
     }
 
     // MARK: - Rich field parsers (mirror StoryService.saveStory serialization)
@@ -673,6 +783,166 @@ class DatabaseService: ObservableObject {
             cacheCount: cacheCount,
             totalCacheSize: totalCacheSize
         )
+    }
+
+    #if canImport(FirebaseFirestore)
+    private func deleteFirestoreSubcollectionFully(_ collection: CollectionReference) async throws {
+        let db = Firestore.firestore()
+        while true {
+            let snapshot = try await collection.limit(to: 200).getDocuments()
+            guard !snapshot.isEmpty else { break }
+            var batch = db.batch()
+            var pending = 0
+            for doc in snapshot.documents {
+                batch.deleteDocument(doc.reference)
+                pending += 1
+                if pending >= 400 {
+                    try await batch.commit()
+                    batch = db.batch()
+                    pending = 0
+                }
+            }
+            if pending > 0 {
+                try await batch.commit()
+            }
+        }
+    }
+
+    private func purgeStoryEngagementData(storyId: String, storyRef: DocumentReference) async throws {
+        try await deleteFirestoreSubcollectionFully(storyRef.collection("likes"))
+        try await purgeNestedStorySubcollection(storyRef: storyRef, name: "polls", child: "votes")
+        try await purgeNestedStorySubcollection(storyRef: storyRef, name: "quizzes", child: "answers")
+        try await purgeNestedStorySubcollection(storyRef: storyRef, name: "questions", child: "responses")
+        try await purgeNestedStorySubcollection(storyRef: storyRef, name: "sliders", child: "results")
+        try await purgeNestedStorySubcollection(storyRef: storyRef, name: "countdowns", child: "reminders")
+    }
+
+    private func purgeNestedStorySubcollection(
+        storyRef: DocumentReference,
+        name: String,
+        child: String
+    ) async throws {
+        while true {
+            let parents = try await storyRef.collection(name).limit(to: 50).getDocuments()
+            guard !parents.isEmpty else { break }
+            for parent in parents.documents {
+                try await deleteFirestoreSubcollectionFully(parent.reference.collection(child))
+                try await parent.reference.delete()
+            }
+        }
+    }
+
+    private func deleteFlatStoryRecords(storyId: String, collection: String, field: String) async {
+        let db = Firestore.firestore()
+        while true {
+            do {
+                let snapshot = try await db.collection(collection)
+                    .whereField(field, isEqualTo: storyId)
+                    .limit(to: 200)
+                    .getDocuments()
+                guard !snapshot.isEmpty else { break }
+                var batch = db.batch()
+                var pending = 0
+                for doc in snapshot.documents {
+                    batch.deleteDocument(doc.reference)
+                    pending += 1
+                    if pending >= 400 {
+                        try await batch.commit()
+                        batch = db.batch()
+                        pending = 0
+                    }
+                }
+                if pending > 0 {
+                    try await batch.commit()
+                }
+            } catch {
+                print("⚠️ [DatabaseService] \(collection) cleanup skipped: \(error.localizedDescription)")
+                break
+            }
+        }
+    }
+
+    private func deleteCollectionGroupRecords(storyId: String, group: String, field: String) async {
+        let db = Firestore.firestore()
+        while true {
+            do {
+                let snapshot = try await db.collectionGroup(group)
+                    .whereField(field, isEqualTo: storyId)
+                    .limit(to: 200)
+                    .getDocuments()
+                guard !snapshot.isEmpty else { break }
+                var batch = db.batch()
+                var pending = 0
+                for doc in snapshot.documents {
+                    batch.deleteDocument(doc.reference)
+                    pending += 1
+                    if pending >= 400 {
+                        try await batch.commit()
+                        batch = db.batch()
+                        pending = 0
+                    }
+                }
+                if pending > 0 {
+                    try await batch.commit()
+                }
+            } catch {
+                print("⚠️ [DatabaseService] collectionGroup(\(group)) cleanup skipped: \(error.localizedDescription)")
+                break
+            }
+        }
+    }
+
+    /// After delete/archive, keep `story-collections/{creatorId}.latestStoryId` pointing at a live story.
+    private func reconcileStoryCollectionAfterRemoval(creatorId: String, removedStoryId: String) async {
+        let db = Firestore.firestore()
+        let ref = db.collection("story-collections").document(creatorId)
+        do {
+            let doc = try await ref.getDocument()
+            guard doc.data()?["latestStoryId"] as? String == removedStoryId else { return }
+
+            let liveStories = try await fetchStoriesByCreator(creatorId: creatorId, includeExpired: false)
+            if let latest = liveStories.first {
+                try await ref.setData([
+                    "creatorId": creatorId,
+                    "latestStoryId": latest.id,
+                    "updatedAt": FieldValue.serverTimestamp()
+                ], merge: true)
+            } else {
+                try await ref.delete()
+            }
+        } catch {
+            print("⚠️ [DatabaseService] story-collections reconcile skipped: \(error.localizedDescription)")
+        }
+    }
+    #endif
+
+    private func deleteFirebaseStorageIfOwned(urlString: String) async {
+        #if canImport(FirebaseStorage)
+        guard urlString.contains("firebasestorage.googleapis.com") || urlString.contains("storage.googleapis.com") else {
+            return
+        }
+        guard let url = URL(string: urlString) else { return }
+        let path: String?
+        if let range = url.path.range(of: "/o/") {
+            var objectPath = String(url.path[range.upperBound...])
+            if let queryStart = objectPath.firstIndex(of: "?") {
+                objectPath = String(objectPath[..<queryStart])
+            }
+            path = objectPath.removingPercentEncoding
+        } else if url.host == "storage.googleapis.com" {
+            let parts = url.path.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: true)
+            path = parts.count > 1 ? String(parts[1]) : nil
+        } else {
+            path = nil
+        }
+        guard let path, path.hasPrefix("stories/") else { return }
+        do {
+            try await Storage.storage().reference(withPath: path).delete()
+            print("✅ [DatabaseService] Deleted storage object: \(path)")
+        } catch {
+            print("⚠️ [DatabaseService] Storage delete skipped: \(error.localizedDescription)")
+        }
+        #endif
     }
 }
 

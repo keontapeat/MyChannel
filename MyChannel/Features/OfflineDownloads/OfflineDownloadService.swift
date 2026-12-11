@@ -33,6 +33,17 @@ class OfflineDownloadService: ObservableObject {
     @Published private(set) var isStorageQuotaNearLimit: Bool = false
     /// True when the device currently has a Wi-Fi connection. Updated live via NWPathMonitor.
     @Published private(set) var isOnWiFiConnection: Bool = true
+    /// True when the active path is cellular.
+    @Published private(set) var isOnCellularConnection: Bool = false
+    /// True when any network path is satisfied.
+    @Published private(set) var isNetworkSatisfied: Bool = true
+    /// One-shot override so the user can download this video over cellular (YouTube "Download anyway").
+    var allowNextDownloadOverCellular = false
+    /// Session override from "Downloads paused. Waiting for Wi-Fi" → Resume.
+    @Published var allowCellularDownloadsThisSession = false
+    /// Device free space from the filesystem (not the app quota).
+    @Published private(set) var deviceFreeStorage: Int64 = 0
+    @Published private(set) var deviceTotalStorage: Int64 = 0
 
     /// Combine publisher for per-download progress (UI binds instead of polling).
     var downloadProgressPublisher: AnyPublisher<[String: Double], Never> {
@@ -49,10 +60,14 @@ class OfflineDownloadService: ObservableObject {
     private var downloadRetryAttempts: [String: Int] = [:]
     private static let maxDownloadRetries = 3
     // Download settings (persisted across launches)
-    @Published var downloadQuality: DownloadQuality = .medium { didSet { persistSettings() } }
+    @Published var downloadQuality: DownloadQuality = .high { didSet { persistSettings() } }
     @Published var downloadOnlyOnWiFi = true { didSet { persistSettings() } }
     @Published var autoDeleteWatchedVideos = false { didSet { persistSettings() } }
     @Published var maxStorageLimit: Int64 = 5 * 1024 * 1024 * 1024 { didSet { persistSettings() } } // 5GB default
+    /// YouTube: "Always ask" — show the quality sheet on every download tap.
+    @Published var alwaysAskDownloadQuality = true { didSet { persistSettings() } }
+    /// YouTube Smart Downloads: auto-queue recommended videos over Wi-Fi.
+    @Published var smartDownloadsEnabled = false { didSet { persistSettings() } }
     
     private let fileManager = FileManager.default
     private var cancellables = Set<AnyCancellable>()
@@ -83,6 +98,17 @@ class OfflineDownloadService: ObservableObject {
         static let wifiOnly = "downloads.wifiOnly"
         static let autoDelete = "downloads.autoDeleteWatched"
         static let maxStorage = "downloads.maxStorageBytes"
+        static let alwaysAsk = "downloads.alwaysAskQuality"
+        static let smartDownloads = "downloads.smartDownloads"
+    }
+
+    /// Plus / Premium entitlement used by every download surface.
+    /// When IAPs are not live, downloads are available to everyone.
+    var hasOfflineDownloadEntitlement: Bool {
+        if !AppConfig.Features.enableSubscriptions { return true }
+        return SubscriptionService.shared.isPlusSubscriber
+            || StoreKitService.shared.isPremium
+            || StoreKitService.shared.isPlusSubscriber
     }
 
     private var isLoadingSettings = false
@@ -104,6 +130,12 @@ class OfflineDownloadService: ObservableObject {
         if let limit = storedLimit?.int64Value, limit > 0 {
             maxStorageLimit = limit
         }
+        if d.object(forKey: SettingsKey.alwaysAsk) != nil {
+            alwaysAskDownloadQuality = d.bool(forKey: SettingsKey.alwaysAsk)
+        }
+        if d.object(forKey: SettingsKey.smartDownloads) != nil {
+            smartDownloadsEnabled = d.bool(forKey: SettingsKey.smartDownloads)
+        }
     }
 
     private func persistSettings() {
@@ -113,6 +145,8 @@ class OfflineDownloadService: ObservableObject {
         d.set(downloadOnlyOnWiFi, forKey: SettingsKey.wifiOnly)
         d.set(autoDeleteWatchedVideos, forKey: SettingsKey.autoDelete)
         d.set(NSNumber(value: maxStorageLimit), forKey: SettingsKey.maxStorage)
+        d.set(alwaysAskDownloadQuality, forKey: SettingsKey.alwaysAsk)
+        d.set(smartDownloadsEnabled, forKey: SettingsKey.smartDownloads)
     }
 
     // MARK: - Network Monitoring
@@ -120,8 +154,18 @@ class OfflineDownloadService: ObservableObject {
     private func startNetworkMonitoring() {
         pathMonitor.pathUpdateHandler = { [weak self] path in
             let onWiFi = path.status == .satisfied && path.usesInterfaceType(.wifi)
+            let onCellular = path.status == .satisfied && path.usesInterfaceType(.cellular)
+            let satisfied = path.status == .satisfied
             Task { @MainActor in
-                self?.isOnWiFiConnection = onWiFi
+                guard let self else { return }
+                let wasWiFi = self.isOnWiFiConnection
+                self.isOnWiFiConnection = onWiFi
+                self.isOnCellularConnection = onCellular
+                self.isNetworkSatisfied = satisfied
+                if wasWiFi != onWiFi || self.isOnCellularConnection != onCellular {
+                    NotificationCenter.default.post(name: .networkDidChange, object: nil)
+                    await self.handleNetworkChange()
+                }
             }
         }
         pathMonitor.start(queue: pathMonitorQueue)
@@ -132,12 +176,27 @@ class OfflineDownloadService: ObservableObject {
     /// Download video for offline viewing
     func downloadVideo(
         _ video: Video,
-        quality: DownloadQuality? = nil
+        quality: DownloadQuality? = nil,
+        downloadSource: DownloadSource = .user,
+        playlistId: String? = nil,
+        playlistTitle: String? = nil
     ) async throws -> OfflineDownload {
-        
-        // Check if already downloaded or in queue
-        if downloads.contains(where: { $0.videoId == video.id }) {
-            throw OfflineDownloadError.alreadyDownloaded
+        let remoteURL = video.videoURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !remoteURL.isEmpty,
+              let parsed = URL(string: remoteURL),
+              let scheme = parsed.scheme?.lowercased(),
+              scheme == "https" || scheme == "gs" else {
+            throw OfflineDownloadError.invalidSource
+        }
+
+        // Allow retry of failed downloads; block active/completed ones.
+        if let existing = downloads.first(where: { $0.videoId == video.id }) {
+            if existing.status == .failed {
+                downloads.removeAll { $0.videoId == video.id }
+                persistDownloads()
+            } else {
+                throw OfflineDownloadError.alreadyDownloaded
+            }
         }
         
         if downloadQueue.contains(where: { $0.download.videoId == video.id }) {
@@ -145,14 +204,19 @@ class OfflineDownloadService: ObservableObject {
         }
         
         // Check storage availability
-        let estimatedSize = estimateDownloadSize(quality: quality ?? downloadQuality)
+        let chosenQuality = quality ?? downloadQuality
+        let estimatedSize = estimateDownloadSize(quality: chosenQuality, duration: video.duration)
         if usedStorage + estimatedSize > maxStorageLimit {
             throw OfflineDownloadError.insufficientStorage
         }
         
-        // Check network conditions
+        // Check network conditions (YouTube: Wi-Fi only, with one-shot cellular override)
         if downloadOnlyOnWiFi && !isOnWiFi() {
-            throw OfflineDownloadError.wifiRequired
+            if allowNextDownloadOverCellular {
+                allowNextDownloadOverCellular = false
+            } else {
+                throw OfflineDownloadError.wifiRequired
+            }
         }
         
         let download = OfflineDownload(
@@ -161,16 +225,25 @@ class OfflineDownloadService: ObservableObject {
             title: video.title,
             thumbnailURL: video.thumbnailURL,
             duration: video.duration,
-            remoteVideoURL: video.videoURL,
-            quality: quality ?? downloadQuality,
+            remoteVideoURL: remoteURL,
+            quality: chosenQuality,
             status: .queued,
             progress: 0.0,
             downloadedAt: Date(),
             expiresAt: Calendar.current.date(byAdding: .day, value: 30, to: Date()) ?? Date(),
-            fileSize: 0
+            fileSize: 0,
+            localFilePath: nil,
+            channelName: video.creator.displayName,
+            channelId: video.creator.id,
+            source: downloadSource,
+            playlistId: playlistId,
+            playlistTitle: playlistTitle
         )
         
-        // Add to queue
+        // Visible in Downloads UI immediately (queued), not only after transfer starts.
+        downloads.append(download)
+        persistDownloads()
+
         let queueItem = DownloadQueueItem(
             id: UUID().uuidString,
             download: download,
@@ -180,28 +253,37 @@ class OfflineDownloadService: ObservableObject {
         
         downloadQueue.append(queueItem)
         
-        // Start download if not already downloading
-        if !isDownloading {
+        if activeDownloadCount < Self.maxConcurrentDownloads {
             await processDownloadQueue()
         }
+
+        NotificationCenter.default.post(name: .offlineDownloadDidQueue, object: download)
         
         return download
     }
     
     /// Cancel download
     func cancelDownload(_ downloadId: String) async {
-        // Remove from queue
         downloadQueue.removeAll { $0.download.id == downloadId }
 
-        // Mark as failed
-        if let index = downloads.firstIndex(where: { $0.id == downloadId }) {
-            downloads[index].status = .failed
-            persistDownloads()
+        guard let download = downloads.first(where: { $0.id == downloadId }) else { return }
+
+        if Self.isHLSStream(download.remoteVideoURL),
+           let assetURL = URL(string: download.remoteVideoURL) {
+            HLSDownloadManager.shared.cancelDownload(url: assetURL)
         }
 
-        // Remove partial files
-        let partialURL = downloadsDirectory.appendingPathComponent("\(downloadId).tmp")
-        try? fileManager.removeItem(at: partialURL)
+        downloads.removeAll { $0.id == downloadId }
+        persistDownloads()
+
+        // Partial files are keyed by videoId (not download record id).
+        let tempURL = downloadsDirectory.appendingPathComponent("\(download.videoId).tmp")
+        try? fileManager.removeItem(at: tempURL)
+        let partialDest = downloadsDirectory.appendingPathComponent("\(download.videoId).mp4")
+        if fileManager.fileExists(atPath: partialDest.path),
+           download.status != .completed {
+            try? fileManager.removeItem(at: partialDest)
+        }
     }
     
     /// Delete downloaded video
@@ -211,32 +293,84 @@ class OfflineDownloadService: ObservableObject {
         }
         
         let download = downloads[downloadIndex]
-        
-        // Delete video file
+
+        if let path = download.localFilePath {
+            try? fileManager.removeItem(at: URL(fileURLWithPath: path))
+        }
         let videoURL = downloadsDirectory.appendingPathComponent("\(download.videoId).mp4")
-        try fileManager.removeItem(at: videoURL)
-        
-        // Delete thumbnail if exists
+        try? fileManager.removeItem(at: videoURL)
         let thumbnailURL = downloadsDirectory.appendingPathComponent("\(download.videoId)_thumb.jpg")
         try? fileManager.removeItem(at: thumbnailURL)
-        
-        // Remove from downloads
+
         downloads.remove(at: downloadIndex)
         persistDownloads()
         RealmOfflineService.shared.deleteOfflineDownload(videoId: download.videoId)
-        
-        // Update storage info
         updateStorageInfo()
     }
     
-    /// Get offline video for playback
+    /// Get offline video for playback. Expired downloads cannot be played (YouTube parity).
     func getOfflineVideo(_ videoId: String) -> URL? {
-        guard downloads.contains(where: { $0.videoId == videoId && $0.status == .completed }) else {
+        guard hasOfflineDownloadEntitlement else { return nil }
+        guard let download = downloads.first(where: { $0.videoId == videoId && $0.status == .completed }) else {
             return nil
         }
-        
-        let videoURL = downloadsDirectory.appendingPathComponent("\(videoId).mp4")
-        return fileManager.fileExists(atPath: videoURL.path) ? videoURL : nil
+        if download.isExpired { return nil }
+        return localFileURL(for: download)
+    }
+
+    private func getOfflineVideoIgnoringEntitlement(_ videoId: String) -> URL? {
+        guard let download = downloads.first(where: { $0.videoId == videoId && $0.status == .completed }) else {
+            return nil
+        }
+        return localFileURL(for: download)
+    }
+
+    private func localFileURL(for download: OfflineDownload) -> URL? {
+        if let path = download.localFilePath,
+           fileManager.fileExists(atPath: path) {
+            return URL(fileURLWithPath: path)
+        }
+
+        let mp4URL = downloadsDirectory.appendingPathComponent("\(download.videoId).mp4")
+        if fileManager.fileExists(atPath: mp4URL.path) {
+            return mp4URL
+        }
+
+        return nil
+    }
+
+    /// Resolve a downloadable stream URL (authorize when metadata `videoURL` is empty).
+    func downloadVideoResolvingURL(
+        _ video: Video,
+        quality: DownloadQuality? = nil,
+        downloadSource: DownloadSource = .user,
+        playlistId: String? = nil,
+        playlistTitle: String? = nil
+    ) async throws -> OfflineDownload {
+        var source = video
+        let trimmed = source.videoURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scheme = URL(string: trimmed)?.scheme?.lowercased()
+        let needsResolve = trimmed.isEmpty
+            || scheme == nil
+            || scheme == "file"
+            || !(scheme == "https" || scheme == "gs")
+
+        if needsResolve {
+            let session = try await VideoPlaybackSessionService.shared.authorize(videoId: video.id)
+            guard session.capabilities.supportsOfflineDownload
+                    || !AppConfig.Features.enableSubscriptions else {
+                throw OfflineDownloadError.invalidSource
+            }
+            source.videoURL = session.manifestURL.absoluteString
+        }
+
+        return try await downloadVideo(
+            source,
+            quality: quality,
+            downloadSource: downloadSource,
+            playlistId: playlistId,
+            playlistTitle: playlistTitle
+        )
     }
     
     /// Check if video is available offline
@@ -246,9 +380,49 @@ class OfflineDownloadService: ObservableObject {
 
     // MARK: - Convenience API (shared across UI surfaces)
 
-    /// Whether a video has a download record in any state (queued/downloading/completed).
+    /// Whether a video has an active or completed download (failed records do not count).
     func hasDownload(videoId: String) -> Bool {
-        downloads.contains { $0.videoId == videoId }
+        downloads.contains {
+            $0.videoId == videoId && $0.status != .failed
+        }
+    }
+
+    /// Failed downloads eligible for retry in the Downloads UI.
+    var failedDownloads: [OfflineDownload] {
+        downloads.filter { $0.status == .failed }
+    }
+
+    /// Build a local offline playback session when a completed download exists.
+    func offlinePlaybackBundle(for video: Video) -> (session: VideoPlaybackSession, playable: Video)? {
+        let localURL: URL?
+        if let downloaded = getOfflineVideo(video.id) {
+            localURL = downloaded
+        } else if let url = URL(string: video.videoURL),
+                  url.isFileURL,
+                  fileManager.fileExists(atPath: url.path) {
+            localURL = url
+        } else {
+            localURL = nil
+        }
+        guard let localURL else { return nil }
+
+        var playable = video
+        playable.videoURL = localURL.absoluteString
+        let session = VideoPlaybackSession(
+            id: "offline-\(video.id)",
+            videoId: video.id,
+            manifestURL: localURL,
+            expiresAt: nil,
+            ads: .init(isEnabled: false, isPersonalized: false),
+            capabilities: .init(
+                supportsHLS: false,
+                supportsCaptions: false,
+                supportsOfflineDownload: true,
+                supportsPictureInPicture: true,
+                supportsCasting: false
+            )
+        )
+        return (session, playable)
     }
 
     /// The completed downloads, sorted newest-first. Used by the Downloads screen and Profile tab.
@@ -258,9 +432,14 @@ class OfflineDownloadService: ObservableObject {
             .sorted { $0.downloadedAt > $1.downloadedAt }
     }
 
-    /// Downloads that are currently queued or actively downloading.
+    /// Downloads that are currently queued, paused, or actively downloading.
     var inProgressDownloads: [OfflineDownload] {
-        downloads.filter { $0.status == .downloading || $0.status == .queued }
+        downloads.filter { $0.status == .downloading || $0.status == .queued || $0.status == .paused }
+    }
+
+    /// Completed downloads whose 30-day window has elapsed.
+    var expiredDownloads: [OfflineDownload] {
+        downloads.filter { $0.isExpired }
     }
 
     /// Total bytes used by completed downloads (sum of file sizes), for quick UI display.
@@ -274,6 +453,28 @@ class OfflineDownloadService: ObservableObject {
         formatter.allowedUnits = [.useMB, .useGB]
         formatter.countStyle = .file
         return formatter.string(fromByteCount: usedStorage)
+    }
+
+    /// YouTube copy when a video cannot play because the device is offline.
+    func offlinePlaybackDenialMessage(for videoId: String, isConnected: Bool) -> String? {
+        guard !isConnected else { return nil }
+        if isVideoAvailableOffline(videoId) { return nil }
+        if downloads.contains(where: { $0.videoId == videoId && $0.isExpired }) {
+            return "This download expired. Connect to the internet to renew."
+        }
+        return "You're offline. Connect to the internet to watch this video."
+    }
+
+    /// Next queue item, skipping undownloaded videos while offline (YouTube Up Next).
+    func nextPlayableVideo(in videos: [Video], after currentId: String?, isConnected: Bool) -> Video? {
+        let rest: ArraySlice<Video>
+        if let currentId, let idx = videos.firstIndex(where: { $0.id == currentId }) {
+            rest = videos[(idx + 1)...]
+        } else {
+            rest = videos[...]
+        }
+        if isConnected { return rest.first }
+        return rest.first { isVideoAvailableOffline($0.id) }
     }
 
     /// Delete a download by its source videoId (convenience for call sites that only
@@ -306,6 +507,7 @@ class OfflineDownloadService: ObservableObject {
             return nil
         }
 
+        let channel = download.channelName.isEmpty ? "Creator" : download.channelName
         return Video(
             id: download.videoId,
             title: download.title,
@@ -315,11 +517,200 @@ class OfflineDownloadService: ObservableObject {
             duration: download.duration,
             viewCount: 0,
             likeCount: 0,
-            creator: .defaultUser,
+            creator: User(
+                username: download.channelId.isEmpty ? "creator" : download.channelId,
+                displayName: channel,
+                email: ""
+            ),
             category: .entertainment,
             tags: [],
             isPublic: true
         )
+    }
+
+    /// Pause an in-flight download (YouTube: tap the progress ring).
+    func pauseDownload(_ downloadId: String) async {
+        guard let download = downloads.first(where: { $0.id == downloadId }) else { return }
+        if Self.isHLSStream(download.remoteVideoURL),
+           let assetURL = URL(string: download.remoteVideoURL) {
+            HLSDownloadManager.shared.pauseDownload(url: assetURL)
+        }
+        if let index = downloads.firstIndex(where: { $0.id == downloadId }) {
+            downloads[index].status = .paused
+            persistDownloads()
+        }
+    }
+
+    /// Resume a paused download.
+    func resumeDownload(_ downloadId: String) async {
+        guard let download = downloads.first(where: { $0.id == downloadId }) else { return }
+        if downloadOnlyOnWiFi && !isOnWiFi() && !allowCellularDownloadsThisSession { return }
+        if Self.isHLSStream(download.remoteVideoURL),
+           let assetURL = URL(string: download.remoteVideoURL) {
+            if let index = downloads.firstIndex(where: { $0.id == downloadId }) {
+                downloads[index].status = .downloading
+                persistDownloads()
+            }
+            HLSDownloadManager.shared.resumeDownload(url: assetURL)
+            return
+        }
+        if let index = downloads.firstIndex(where: { $0.id == downloadId }) {
+            downloads[index].status = .queued
+            persistDownloads()
+        }
+        if !downloadQueue.contains(where: { $0.download.id == downloadId }) {
+            let queueItem = DownloadQueueItem(
+                id: UUID().uuidString,
+                download: download,
+                priority: OfflineDownloadPriority.normal,
+                addedAt: Date()
+            )
+            downloadQueue.append(queueItem)
+        }
+        if activeDownloadCount < Self.maxConcurrentDownloads {
+            await processDownloadQueue()
+        }
+    }
+
+    /// YouTube renew: extend the 30-day window if the file is still on disk, otherwise re-queue.
+    func renewDownload(_ downloadId: String) async {
+        guard hasOfflineDownloadEntitlement else { return }
+        guard let download = downloads.first(where: { $0.id == downloadId }) else { return }
+        let newExpiry = Calendar.current.date(byAdding: .day, value: 30, to: Date()) ?? Date()
+
+        if getOfflineVideoIgnoringEntitlement(download.videoId) != nil {
+            if let index = downloads.firstIndex(where: { $0.id == downloadId }) {
+                downloads[index].expiresAt = newExpiry
+                persistDownloads()
+            }
+            return
+        }
+
+        downloads.removeAll { $0.id == downloadId }
+        persistDownloads()
+        let video = Video(
+            id: download.videoId,
+            title: download.title,
+            description: "",
+            thumbnailURL: download.thumbnailURL,
+            videoURL: download.remoteVideoURL,
+            duration: download.duration,
+            viewCount: 0,
+            likeCount: 0,
+            creator: User(
+                username: download.channelId.isEmpty ? "creator" : download.channelId,
+                displayName: download.channelName.isEmpty ? "Creator" : download.channelName,
+                email: ""
+            ),
+            category: .entertainment
+        )
+        _ = try? await downloadVideoResolvingURL(video, quality: download.quality)
+    }
+
+    /// Playable local videos for "Play all" (skips expired / missing files).
+    func playableOfflineVideos() -> [Video] {
+        completedDownloads.compactMap { download in
+            guard !download.isExpired else { return nil }
+            return offlinePlaybackVideo(for: download.videoId)
+        }
+    }
+
+    /// YouTube Smart Downloads: queue recommended videos over Wi-Fi when enabled.
+    func runSmartDownloadsIfNeeded() async {
+        guard smartDownloadsEnabled else { return }
+        guard hasOfflineDownloadEntitlement else { return }
+        guard isOnWiFi() else { return }
+        await DownloadMLService.shared.fetchRecommendedDownloads(limit: 5)
+        let existingSmart = downloads.filter { $0.source == .smart && $0.status != .failed }.count
+        let remaining = max(0, 5 - existingSmart)
+        guard remaining > 0 else { return }
+        for rec in DownloadMLService.shared.recommendedDownloads.prefix(remaining) {
+            guard !hasDownload(videoId: rec.videoId) else { continue }
+            if usedStorage >= maxStorageLimit { break }
+            guard let video = try? await VideoService.shared.fetchVideo(id: rec.videoId) else { continue }
+            _ = try? await downloadVideoResolvingURL(video, downloadSource: .smart)
+        }
+    }
+
+    /// Queue an entire playlist as a YouTube-style download pack.
+    func downloadPlaylistPack(videos: [Video], playlistId: String, playlistTitle: String) async {
+        for video in videos {
+            guard !hasDownload(videoId: video.id) else { continue }
+            if usedStorage >= maxStorageLimit { break }
+            _ = try? await downloadVideoResolvingURL(
+                video,
+                downloadSource: .playlist,
+                playlistId: playlistId,
+                playlistTitle: playlistTitle
+            )
+        }
+    }
+
+    /// User-initiated videos that aren't in a playlist pack or smart downloads.
+    var standaloneDownloads: [OfflineDownload] {
+        completedDownloads.filter { $0.source != .smart && ($0.playlistId ?? "").isEmpty }
+    }
+
+    var smartDownloads: [OfflineDownload] {
+        completedDownloads.filter { $0.source == .smart }
+    }
+
+    var playlistPacks: [DownloadPlaylistPack] {
+        let grouped = Dictionary(
+            grouping: completedDownloads.filter { !($0.playlistId ?? "").isEmpty }
+        ) { $0.playlistId ?? "" }
+        return grouped.map { key, items in
+            DownloadPlaylistPack(
+                id: key,
+                title: {
+                    let name = items.first?.playlistTitle ?? ""
+                    return name.isEmpty ? "Playlist" : name
+                }(),
+                items: items.sorted { $0.downloadedAt > $1.downloadedAt }
+            )
+        }
+        .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
+    var expiringSoonDownloads: [OfflineDownload] {
+        completedDownloads.filter { $0.isExpiringSoon }
+    }
+
+    func pauseAllInProgress() async {
+        for download in downloads where download.status == .downloading {
+            await pauseDownload(download.id)
+        }
+    }
+
+    func resumeAllPaused() async {
+        for download in downloads where download.status == .paused {
+            await resumeDownload(download.id)
+        }
+    }
+
+    /// YouTube "Resume" on the waiting-for-Wi-Fi banner — continue over cellular this session.
+    func resumeDownloadsOverCellular() async {
+        allowCellularDownloadsThisSession = true
+        await resumeAllPaused()
+    }
+
+    func renewAllExpiringAndExpired() async {
+        let targets = downloads.filter { $0.status == .completed && ($0.isExpired || $0.isExpiringSoon) }
+        for download in targets {
+            await renewDownload(download.id)
+        }
+    }
+
+    /// Play a progressive download before it finishes (YouTube lets you watch while downloading).
+    func partialPlaybackURL(for videoId: String) -> URL? {
+        let tmp = downloadsDirectory.appendingPathComponent("\(videoId).tmp")
+        if fileManager.fileExists(atPath: tmp.path),
+           let size = try? fileManager.attributesOfItem(atPath: tmp.path)[.size] as? Int64,
+           size > 1_048_576 {
+            return tmp
+        }
+        guard let download = downloads.first(where: { $0.videoId == videoId }) else { return nil }
+        return localFileURL(for: download)
     }
     
     // MARK: - Download Queue Processing
@@ -352,10 +743,11 @@ class OfflineDownloadService: ObservableObject {
         // Poll for completion (up to 10 minutes)
         for _ in 0..<3000 {
             try? await Task.sleep(nanoseconds: 200_000_000) // 0.2s
-            if let download = downloads.first(where: { $0.id == downloadId }) {
-                if download.status == .completed || download.status == .failed {
-                    return
-                }
+            guard let download = downloads.first(where: { $0.id == downloadId }) else {
+                return // Cancelled / removed
+            }
+            if download.status == .completed || download.status == .failed {
+                return
             }
         }
     }
@@ -384,18 +776,15 @@ class OfflineDownloadService: ObservableObject {
                 let localURL = try await HLSDownloadManager.shared.downloadAndWait(
                     url: assetURL,
                     title: download.title,
+                    minimumBitrate: download.quality.hlsMinimumBitrate,
                     progressHandler: { [weak self] progress in
                         Task { @MainActor in
                             self?.updateDownloadProgress(downloadId: download.id, progress: progress)
                         }
                     }
                 )
-                if fileManager.fileExists(atPath: destinationURL.path) {
-                    try? fileManager.removeItem(at: destinationURL)
-                }
-                // Persist bookmark / move HLS package beside our manifest naming
-                try? fileManager.moveItem(at: localURL, to: destinationURL)
-                await markDownloadCompleted(download: download, destinationURL: destinationURL)
+                // Keep the AVAssetDownload package location as-is (often a .movpkg directory).
+                await markDownloadCompleted(download: download, destinationURL: localURL)
             } catch {
                 await markDownloadFailed(downloadId: download.id)
                 print("⚠️ [OfflineDownload] HLS download failed: \(error)")
@@ -419,20 +808,45 @@ class OfflineDownloadService: ObservableObject {
             reference = nil
         }
 
-        guard let ref = reference else {
-            if let index = downloads.firstIndex(where: { $0.id == download.id }) {
-                downloads[index].status = .failed
-                persistDownloads()
+        if let ref = reference {
+            do {
+                let tempURL = downloadsDirectory.appendingPathComponent("\(download.videoId).tmp")
+                try await ref.write(toFile: tempURL)
+
+                if fileManager.fileExists(atPath: destinationURL.path) {
+                    try fileManager.removeItem(at: destinationURL)
+                }
+                try fileManager.moveItem(at: tempURL, to: destinationURL)
+
+                guard verifyDownloadedFile(at: destinationURL) else {
+                    try? fileManager.removeItem(at: destinationURL)
+                    await scheduleDownloadRetry(download: download)
+                    return
+                }
+
+                await markDownloadCompleted(download: download, destinationURL: destinationURL)
+            } catch {
+                await scheduleDownloadRetry(download: download)
+                print("Download failed: \(error)")
             }
             return
         }
 
-        do {
-            // Download to temp file first, then move to final location
-            let tempURL = downloadsDirectory.appendingPathComponent("\(download.videoId).tmp")
-            try await ref.write(toFile: tempURL)
+        // Progressive HTTPS (CDN / signed URLs) when not Firebase Storage.
+        guard let httpsURL = URL(string: remoteURL),
+              httpsURL.scheme?.lowercased() == "https" else {
+            await markDownloadFailed(downloadId: download.id)
+            return
+        }
 
-            // Move to final location
+        do {
+            let tempURL = downloadsDirectory.appendingPathComponent("\(download.videoId).tmp")
+            let (downloadedFile, _) = try await URLSession.shared.download(from: httpsURL)
+            if fileManager.fileExists(atPath: tempURL.path) {
+                try? fileManager.removeItem(at: tempURL)
+            }
+            try fileManager.moveItem(at: downloadedFile, to: tempURL)
+
             if fileManager.fileExists(atPath: destinationURL.path) {
                 try fileManager.removeItem(at: destinationURL)
             }
@@ -444,15 +858,7 @@ class OfflineDownloadService: ObservableObject {
                 return
             }
 
-            // Update download status to completed
-            if let index = downloads.firstIndex(where: { $0.id == download.id }) {
-                downloads[index].status = .completed
-                downloads[index].progress = 1.0
-                downloads[index].fileSize = Int64(try destinationURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
-                persistDownloads()
-                updateStorageInfo()
-                syncRealmMetadata(for: downloads[index], localPath: destinationURL.path)
-            }
+            await markDownloadCompleted(download: download, destinationURL: destinationURL)
         } catch {
             await scheduleDownloadRetry(download: download)
             print("Download failed: \(error)")
@@ -513,12 +919,20 @@ class OfflineDownloadService: ObservableObject {
         if let index = downloads.firstIndex(where: { $0.id == download.id }) {
             downloads[index].status = .completed
             downloads[index].progress = 1.0
+            downloads[index].localFilePath = destinationURL.path
             downloads[index].fileSize = Int64(
                 (try? destinationURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             )
             persistDownloads()
             updateStorageInfo()
             syncRealmMetadata(for: downloads[index], localPath: destinationURL.path)
+            let finished = downloads[index]
+            NotificationCenter.default.post(name: .offlineDownloadDidComplete, object: finished)
+            RichNotificationService.shared.scheduleRichNotification(
+                title: "Downloaded",
+                body: finished.title,
+                mediaURL: URL(string: finished.thumbnailURL)
+            )
         }
     }
 
@@ -545,6 +959,8 @@ class OfflineDownloadService: ObservableObject {
         do {
             let attributes = try fileManager.attributesOfFileSystem(forPath: downloadsDirectory.path)
             availableStorage = attributes[.systemFreeSize] as? Int64 ?? 0
+            deviceFreeStorage = availableStorage
+            deviceTotalStorage = attributes[.systemSize] as? Int64 ?? 0
             
             // Calculate used storage
             usedStorage = calculateUsedStorage()
@@ -601,11 +1017,21 @@ class OfflineDownloadService: ObservableObject {
     }
     
     func cleanupExpiredDownloads() async {
-        let now = Date()
-        let expiredDownloads = downloads.filter { $0.expiresAt < now }
-        
-        for download in expiredDownloads {
-            try? await deleteDownload(download.id)
+        // YouTube keeps expired items in the library and tries to renew them
+        // over Wi-Fi while Plus is active. Files are not silently deleted.
+        await autoRenewExpiringDownloads()
+    }
+
+    /// Renew downloads within 48 hours of expiry (YouTube auto-refresh).
+    func autoRenewExpiringDownloads() async {
+        guard hasOfflineDownloadEntitlement else { return }
+        guard isOnWiFi() else { return }
+        let window = Date().addingTimeInterval(48 * 3600)
+        let candidates = downloads.filter {
+            $0.status == .completed && $0.expiresAt < window
+        }
+        for download in candidates {
+            await renewDownload(download.id)
         }
     }
     
@@ -662,8 +1088,10 @@ class OfflineDownloadService: ObservableObject {
             let data = try Data(contentsOf: manifestURL)
             let decoded = try JSONDecoder().decode([OfflineDownload].self, from: data)
             downloads = decoded.filter { download in
+                if download.status != .completed { return true }
+                if let path = download.localFilePath, fileManager.fileExists(atPath: path) { return true }
                 let videoURL = downloadsDirectory.appendingPathComponent("\(download.videoId).mp4")
-                return download.status != .completed || fileManager.fileExists(atPath: videoURL.path)
+                return fileManager.fileExists(atPath: videoURL.path)
             }
         } catch {
             downloads = []
@@ -671,15 +1099,8 @@ class OfflineDownloadService: ObservableObject {
         }
     }
 
-    private func estimateDownloadSize(quality: DownloadQuality) -> Int64 {
-        // Estimate download size based on quality
-        switch quality {
-        case .low: return 50 * 1024 * 1024 // 50MB
-        case .medium: return 150 * 1024 * 1024 // 150MB
-        case .high: return 300 * 1024 * 1024 // 300MB
-        case .hd: return 400 * 1024 * 1024 // 400MB
-        case .highest: return 500 * 1024 * 1024 // 500MB
-        }
+    private func estimateDownloadSize(quality: DownloadQuality, duration: TimeInterval = 600) -> Int64 {
+        quality.estimatedBytes(forDuration: duration)
     }
     
     private func isOnWiFi() -> Bool {
@@ -688,7 +1109,20 @@ class OfflineDownloadService: ObservableObject {
     }
     
     private func handleNetworkChange() async {
-        // Firebase Storage downloads handle network changes automatically
+        if downloadOnlyOnWiFi && !isOnWiFi() && isOnCellularConnection && !allowCellularDownloadsThisSession {
+            for download in downloads where download.status == .downloading {
+                await pauseDownload(download.id)
+            }
+            return
+        }
+        if isOnWiFi() {
+            allowCellularDownloadsThisSession = false
+            for download in downloads where download.status == .paused {
+                await resumeDownload(download.id)
+            }
+            await autoRenewExpiringDownloads()
+            await runSmartDownloadsIfNeeded()
+        }
     }
 
     private func persistDownloads() {
@@ -716,8 +1150,130 @@ struct OfflineDownload: Identifiable, Codable {
     var status: DownloadStatus
     var progress: Double
     let downloadedAt: Date
-    let expiresAt: Date
+    var expiresAt: Date
     var fileSize: Int64
+    /// Absolute on-disk path for the completed asset (mp4 file or HLS package).
+    var localFilePath: String?
+    var channelName: String
+    var channelId: String
+    var source: DownloadSource
+    var playlistId: String?
+    var playlistTitle: String?
+
+    var isExpired: Bool {
+        status == .completed && expiresAt < Date()
+    }
+
+    var isExpiringSoon: Bool {
+        status == .completed && !isExpired && daysUntilExpiration <= 3
+    }
+
+    var daysUntilExpiration: Int {
+        max(0, Calendar.current.dateComponents([.day], from: Date(), to: expiresAt).day ?? 0)
+    }
+
+    var expirationLabel: String {
+        if isExpired { return "Expired" }
+        let days = daysUntilExpiration
+        if days <= 0 { return "Expires today" }
+        if days == 1 { return "Expires in 1 day" }
+        return "Expires in \(days) days"
+    }
+
+    /// YouTube in-progress subtitle: "12 MB / 48 MB".
+    var progressByteLabel: String {
+        let expected = fileSize > 0 ? fileSize : quality.estimatedBytes(forDuration: duration)
+        guard expected > 0 else { return "" }
+        let done = Int64((Double(expected) * max(0, min(1, progress))).rounded())
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        formatter.allowedUnits = [.useKB, .useMB, .useGB]
+        return "\(formatter.string(fromByteCount: done)) / \(formatter.string(fromByteCount: expected))"
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, videoId, title, thumbnailURL, duration, remoteVideoURL
+        case quality, status, progress, downloadedAt, expiresAt, fileSize, localFilePath
+        case channelName, channelId, source, playlistId, playlistTitle
+    }
+
+    init(
+        id: String,
+        videoId: String,
+        title: String,
+        thumbnailURL: String,
+        duration: TimeInterval,
+        remoteVideoURL: String,
+        quality: DownloadQuality,
+        status: DownloadStatus,
+        progress: Double,
+        downloadedAt: Date,
+        expiresAt: Date,
+        fileSize: Int64,
+        localFilePath: String? = nil,
+        channelName: String = "",
+        channelId: String = "",
+        source: DownloadSource = .user,
+        playlistId: String? = nil,
+        playlistTitle: String? = nil
+    ) {
+        self.id = id
+        self.videoId = videoId
+        self.title = title
+        self.thumbnailURL = thumbnailURL
+        self.duration = duration
+        self.remoteVideoURL = remoteVideoURL
+        self.quality = quality
+        self.status = status
+        self.progress = progress
+        self.downloadedAt = downloadedAt
+        self.expiresAt = expiresAt
+        self.fileSize = fileSize
+        self.localFilePath = localFilePath
+        self.channelName = channelName
+        self.channelId = channelId
+        self.source = source
+        self.playlistId = playlistId
+        self.playlistTitle = playlistTitle
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        videoId = try c.decode(String.self, forKey: .videoId)
+        title = try c.decode(String.self, forKey: .title)
+        thumbnailURL = try c.decode(String.self, forKey: .thumbnailURL)
+        duration = try c.decode(TimeInterval.self, forKey: .duration)
+        remoteVideoURL = try c.decode(String.self, forKey: .remoteVideoURL)
+        quality = try c.decode(DownloadQuality.self, forKey: .quality)
+        status = try c.decode(DownloadStatus.self, forKey: .status)
+        progress = try c.decode(Double.self, forKey: .progress)
+        downloadedAt = try c.decode(Date.self, forKey: .downloadedAt)
+        expiresAt = try c.decode(Date.self, forKey: .expiresAt)
+        fileSize = try c.decode(Int64.self, forKey: .fileSize)
+        localFilePath = try c.decodeIfPresent(String.self, forKey: .localFilePath)
+        channelName = try c.decodeIfPresent(String.self, forKey: .channelName) ?? ""
+        channelId = try c.decodeIfPresent(String.self, forKey: .channelId) ?? ""
+        source = try c.decodeIfPresent(DownloadSource.self, forKey: .source) ?? .user
+        playlistId = try c.decodeIfPresent(String.self, forKey: .playlistId)
+        playlistTitle = try c.decodeIfPresent(String.self, forKey: .playlistTitle)
+    }
+}
+
+enum DownloadSource: String, Codable {
+    case user
+    case smart
+    case playlist
+}
+
+struct DownloadPlaylistPack: Identifiable {
+    let id: String
+    let title: String
+    let items: [OfflineDownload]
+
+    var videoCount: Int { items.count }
+    var totalSize: Int64 { items.reduce(0) { $0 + $1.fileSize } }
+    var earliestExpiry: Date { items.map(\.expiresAt).min() ?? Date() }
 }
 
 struct DownloadQueueItem: Identifiable {
@@ -735,7 +1291,7 @@ enum OfflineDownloadPriority: Int {
     case low = 1, normal = 2, high = 3
 }
 
-enum OfflineDownloadError: LocalizedError {
+enum OfflineDownloadError: LocalizedError, Equatable {
     case alreadyDownloaded
     case alreadyInQueue
     case insufficientStorage
@@ -743,7 +1299,8 @@ enum OfflineDownloadError: LocalizedError {
     case downloadNotFound
     case networkError
     case fileSystemError
-    
+    case invalidSource
+
     var errorDescription: String? {
         switch self {
         case .alreadyDownloaded:
@@ -760,6 +1317,8 @@ enum OfflineDownloadError: LocalizedError {
             return "A network error occurred. Please try again"
         case .fileSystemError:
             return "Unable to save the download. Please try again"
+        case .invalidSource:
+            return "This video has no downloadable stream URL"
         }
     }
 }
@@ -768,4 +1327,7 @@ enum OfflineDownloadError: LocalizedError {
 
 extension Notification.Name {
     static let networkDidChange = Notification.Name("networkDidChange")
+    static let offlineDownloadDidQueue = Notification.Name("offlineDownloadDidQueue")
+    static let offlineDownloadDidComplete = Notification.Name("offlineDownloadDidComplete")
+    static let openDownloadsLibrary = Notification.Name("openDownloadsLibrary")
 }

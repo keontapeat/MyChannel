@@ -19,8 +19,12 @@ class NativePiPController: NSObject, ObservableObject {
     private var pipPossibleObservation: NSKeyValueObservation?
     private var playerLayer: AVPlayerLayer?  // 🔥 PERF: Keep reference for reuse
     private var lastPlayer: AVPlayer?  // 🔥 PERF: Track player to avoid redundant setup
+    private weak var exclusivePlayer: AVPlayer?
     private var isPiPPossible = false  // 🔥 PERF: Cache state for instant checks
     private var retryTask: Task<Void, Never>?  // 🔥 PERF: Cancel previous retry tasks
+    private var startWaiter: ((Bool) -> Void)?
+    private var startTimeout: Task<Void, Never>?
+    private var isRestoringInterface = false
     
     private override init() {
         super.init()
@@ -32,9 +36,14 @@ class NativePiPController: NSObject, ObservableObject {
         guard AVPictureInPictureController.isPictureInPictureSupported() else {
             return  // 🔥 PERF: Silent fail for unsupported devices
         }
+        // The on-screen player already has a layer. A second one draws the broken-video glyph.
+        if PiPPlayerManager.shared.onScreenPlayerLayer()?.player === player {
+            return
+        }
         
         // 🔥 PERF: Skip redundant setup if same player
         if lastPlayer === player && pipController != nil {
+            attachLayerToWindowIfNeeded()
             print("⚡ [NativePiP] Reusing existing controller (same player)")
             return
         }
@@ -49,19 +58,7 @@ class NativePiPController: NSObject, ObservableObject {
         playerLayer?.player = player
         lastPlayer = player
 
-        // 🔴 PiP REQUIREMENT: The AVPlayerLayer backing the controller must be
-        // part of the on-screen view hierarchy, otherwise iOS keeps
-        // `isPictureInPicturePossible == false` and PiP never starts when the
-        // app backgrounds. A detached layer (the previous behavior) is why the
-        // native mini-player stopped appearing. Attach it behind the app's
-        // content in the key window: rendered by the compositor (so PiP
-        // qualifies) but covered by opaque UI (so the user never sees it).
-        if let layer = playerLayer, layer.superlayer == nil, let window = Self.keyWindow {
-            layer.frame = window.bounds
-            layer.videoGravity = .resizeAspect
-            window.layer.insertSublayer(layer, at: 0)
-        }
-        playerLayer?.frame = Self.keyWindow?.bounds ?? playerLayer?.frame ?? .zero
+        attachLayerToWindowIfNeeded()
 
         // 🔥 PERF: Setup controller immediately without async
         if let controller = AVPictureInPictureController(playerLayer: playerLayer!) {
@@ -92,6 +89,71 @@ class NativePiPController: NSObject, ObservableObject {
         }
     }
     
+    /// True while this controller is the only layer allowed to render `player`.
+    /// Inline players must drop the same instance or iOS draws the broken-video glyph.
+    func claims(_ player: AVPlayer) -> Bool {
+        exclusivePlayer === player
+    }
+
+    /// Move playback onto the single window-hosted layer and open the system PiP window.
+    func startExclusive(with player: AVPlayer) async -> Bool {
+        PlaybackAudioSession.shared.activate()
+        if player.timeControlStatus != .playing {
+            player.play()
+        }
+        if PiPPlayerManager.shared.currentPlayerViewController != nil {
+            let started = await PiPPlayerManager.shared.startSystemPictureInPicture(for: player)
+            if started {
+                PiPPlayerManager.shared.retainVisibleControllerForSystemPiP()
+                return true
+            }
+        }
+        exclusivePlayer = player
+        PiPPlayerManager.shared.releaseInlinePlayback()
+        setup(with: player)
+
+        guard let controller = pipController else {
+            exclusivePlayer = nil
+            return false
+        }
+        if controller.isPictureInPictureActive {
+            return true
+        }
+
+        return await withCheckedContinuation { continuation in
+            startWaiter?(false)
+            startWaiter = { continuation.resume(returning: $0) }
+            startPiP()
+            startTimeout?.cancel()
+            startTimeout = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_600_000_000)
+                guard !Task.isCancelled else { return }
+                self.finishStart(self.isActive)
+            }
+        }
+    }
+
+    private func finishStart(_ success: Bool) {
+        startTimeout?.cancel()
+        startTimeout = nil
+        if !success, !isPiPActive {
+            exclusivePlayer = nil
+        }
+        let waiter = startWaiter
+        startWaiter = nil
+        waiter?(success)
+    }
+
+    private func attachLayerToWindowIfNeeded() {
+        guard let layer = playerLayer, let window = Self.keyWindow else { return }
+        layer.videoGravity = .resizeAspect
+        layer.frame = window.bounds
+        layer.isHidden = false
+        if layer.superlayer == nil {
+            window.layer.insertSublayer(layer, at: 0)
+        }
+    }
+
     /// 🔥 THERMONUCLEAR: Start PiP with <50ms target
     func startPiP() {
         guard let pipController = pipController else {
@@ -155,6 +217,7 @@ class NativePiPController: NSObject, ObservableObject {
     func cleanup() {
         retryTask?.cancel()
         retryTask = nil
+        finishStart(false)
         stopPiP()
         pipPossibleObservation?.invalidate()
         pipPossibleObservation = nil
@@ -162,7 +225,9 @@ class NativePiPController: NSObject, ObservableObject {
         playerLayer?.removeFromSuperlayer()
         playerLayer = nil
         lastPlayer = nil
+        exclusivePlayer = nil
         isPiPPossible = false
+        isRestoringInterface = false
     }
 
     /// The app's foreground key window — needed to host the PiP source layer in
@@ -191,6 +256,7 @@ extension NativePiPController: AVPictureInPictureControllerDelegate {
     nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         Task { @MainActor [weak self] in
             self?.isPiPActive = true
+            self?.finishStart(true)
             print("✅ [NativePiP] PiP STARTED")
         }
     }
@@ -201,7 +267,16 @@ extension NativePiPController: AVPictureInPictureControllerDelegate {
     
     nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         Task { @MainActor [weak self] in
-            self?.isPiPActive = false
+            guard let self else { return }
+            self.isPiPActive = false
+            self.finishStart(false)
+            if self.isRestoringInterface {
+                self.isRestoringInterface = false
+                print("✅ [NativePiP] PiP stopped to restore the video")
+                return
+            }
+            self.exclusivePlayer = nil
+            GlobalVideoPlayerManager.shared.systemPictureInPictureDidClose()
             print("✅ [NativePiP] PiP STOPPED")
         }
     }
@@ -212,6 +287,8 @@ extension NativePiPController: AVPictureInPictureControllerDelegate {
     ) {
         Task { @MainActor [weak self] in
             self?.isPiPActive = false
+            self?.exclusivePlayer = nil
+            self?.finishStart(false)
             print("❌ [NativePiP] Failed: \(error.localizedDescription)")
         }
     }
@@ -222,6 +299,7 @@ extension NativePiPController: AVPictureInPictureControllerDelegate {
     ) {
         // 🔥 THERMONUCLEAR: Instant UI restore without delay
         Task { @MainActor [weak self] in
+            self?.isRestoringInterface = true
             self?.isPiPActive = false
             
             // 🔥 PERF: Post notification immediately

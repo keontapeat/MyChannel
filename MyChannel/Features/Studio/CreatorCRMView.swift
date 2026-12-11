@@ -19,13 +19,7 @@ struct TopFan: Identifiable {
 struct CreatorCRMView: View {
     @State private var searchText = ""
     
-    // Sample Data
-    let topFans = [
-        TopFan(name: "Alice Johnson", avatarURL: "", badgeType: .vip, monthsSubscribed: 24, totalTips: 500.0),
-        TopFan(name: "Bob Smith", avatarURL: "", badgeType: .moderator, monthsSubscribed: 18, totalTips: 120.0),
-        TopFan(name: "Charlie Brown", avatarURL: "", badgeType: .topFan, monthsSubscribed: 12, totalTips: 50.0),
-        TopFan(name: "Diana Prince", avatarURL: "", badgeType: .vip, monthsSubscribed: 36, totalTips: 1500.0)
-    ]
+    let topFans: [TopFan] = []
     
     var filteredFans: [TopFan] {
         if searchText.isEmpty {
@@ -37,57 +31,49 @@ struct CreatorCRMView: View {
     
     var body: some View {
         NavigationStack {
-            List(filteredFans) { fan in
-                HStack(spacing: 16) {
-                    Circle()
-                        .fill(Color.gray.opacity(0.3))
-                        .frame(width: 50, height: 50)
-                        .overlay(
-                            Text(String(fan.name.prefix(1)))
-                                .font(.headline)
-                                .foregroundColor(.white)
-                        )
-                    
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(fan.name)
-                                .font(.headline)
-                            FanBadgeView(type: fan.badgeType)
-                        }
-                        
-                        Text("\(fan.monthsSubscribed) months • $\(String(format: "%.0f", fan.totalTips)) tipped")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                    
-                    Spacer()
-                    
-                    Button(action: {
-                        // Open direct message flow
-                    }) {
-                        Image(systemName: "paperplane.fill")
-                            .foregroundColor(AppTheme.Colors.primary)
-                            .padding(10)
-                            .background(AppTheme.Colors.primary.opacity(0.2))
-                            .clipShape(Circle())
-                    }
+            List {
+                if filteredFans.isEmpty {
+                    Text("Fans who tip or subscribe for a long time will show up here.")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
                 }
-                .padding(.vertical, 4)
+                ForEach(filteredFans) { fan in
+                    fanRow(fan)
+                }
             }
-            .listStyle(PlainListStyle())
+            .listStyle(.plain)
             .searchable(text: $searchText, prompt: "Search fans...")
             .navigationTitle("Creator CRM")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button(action: {
-                        // Filter actions
-                    }) {
-                        Image(systemName: "line.3.horizontal.decrease.circle")
-                    }
-                }
-            }
         }
+    }
+
+    private func fanRow(_ fan: TopFan) -> some View {
+        HStack(spacing: 16) {
+            Circle()
+                .fill(Color.gray.opacity(0.3))
+                .frame(width: 50, height: 50)
+                .overlay(
+                    Text(String(fan.name.prefix(1)))
+                        .font(.headline)
+                        .foregroundColor(.white)
+                )
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(fan.name)
+                        .font(.headline)
+                    FanBadgeView(type: fan.badgeType)
+                }
+
+                Text("\(fan.monthsSubscribed) months • $\(String(format: "%.0f", fan.totalTips)) tipped")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+
+            Spacer()
+        }
+        .padding(.vertical, 4)
     }
 }
 

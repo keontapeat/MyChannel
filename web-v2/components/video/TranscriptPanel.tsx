@@ -80,12 +80,11 @@ export default function TranscriptPanel({ subtitles, onClose }: TranscriptPanelP
   useEffect(() => {
     if (!activeTrack?.url) { setCues([]); setLoading(false); return; }
     let cancelled = false;
-    setLoading(true);
     fetch(activeTrack.url)
       .then((r) => r.text())
-      .then((text) => { if (!cancelled) setCues(parseVTT(text)); })
-      .catch(() => { if (!cancelled) setCues([]); })
-      .finally(() => { if (!cancelled) setLoading(false); });
+      .then((text) => { if (!cancelled) { setLoading(false); setCues(parseVTT(text)); } })
+      .catch(() => { if (!cancelled) { setLoading(false); setCues([]); } });
+    setLoading(true);
     return () => { cancelled = true; };
   }, [activeTrack?.url]);
 

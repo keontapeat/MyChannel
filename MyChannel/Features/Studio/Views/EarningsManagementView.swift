@@ -18,8 +18,10 @@ struct EarningsManagementView: View {
     @State private var showingPaymentHistory = false
     @State private var isLoading = true
     @State private var earnings: CreatorEarnings?
+    @State private var ledger = CreatorLedgerSummary()
     @State private var payments: [Payment] = []
     @State private var topVideos: [(video: Video, revenue: Double)] = []
+    @State private var topVideosUseLedger = false
     
     enum Period: String, CaseIterable {
         case today = "Today"
@@ -35,6 +37,8 @@ struct EarningsManagementView: View {
             LazyVStack(spacing: 24) {
                 // Total Earnings Header
                 totalEarningsCard
+
+                creatorSplitGuide
                 
                 // Quick Actions
                 quickActionsSection
@@ -44,6 +48,8 @@ struct EarningsManagementView: View {
                 
                 // Revenue Breakdown
                 revenueBreakdownSection
+
+                ledgerSection
                 
                 // Earnings Chart
                 earningsChartSection
@@ -101,26 +107,37 @@ struct EarningsManagementView: View {
         
         // Load top earning videos from real view counts
         let videos = await VideoFirestoreService.shared.fetchVideosByCreator(creatorId: creatorId, limit: 10)
+        let ledger = await CreatorPayoutService.shared.ledgerSummary(creatorId: creatorId)
         
-        // Estimate revenue per video based on real views (channel avg eCPM)
-        let videosWithRevenue = videos.map { video -> (video: Video, revenue: Double) in
-            let estimatedCPM = 2.0 // $2 per 1000 views
-            let revenue = Double(video.viewCount) / 1000.0 * estimatedCPM
-            return (video, revenue)
+        let videosWithRevenue: [(video: Video, revenue: Double)]
+        let rankedByLedger = ledger.byVideo.isEmpty ? [] : videos
+            .map { video in (video: video, revenue: MoneyMath.dollars(fromCents: ledger.byVideo[video.id] ?? 0)) }
+            .sorted { $0.revenue > $1.revenue }
+        if rankedByLedger.contains(where: { $0.revenue > 0 }) {
+            videosWithRevenue = rankedByLedger
+        } else {
+            videosWithRevenue = videos
+                .sorted { ($0.monetization?.totalRevenue ?? 0) > ($1.monetization?.totalRevenue ?? 0) }
+                .map { (video: $0, revenue: ($0.monetization?.totalRevenue ?? 0) * AdPolicy.creatorRevenueSharePercent) }
         }
-        .sorted { $0.revenue > $1.revenue }
         
         await MainActor.run {
             self.earnings = loadedEarnings
             self.payments = loadedPayments
             self.topVideos = videosWithRevenue
+            self.topVideosUseLedger = rankedByLedger.contains(where: { $0.revenue > 0 })
+            self.ledger = ledger
             self.isLoading = false
             print("✅ [EarningsManagementView] Loaded earnings: $\(String(format: "%.2f", loadedEarnings?.creatorShare ?? 0)), \(loadedPayments.count) payouts, \(videosWithRevenue.count) videos")
         }
     }
 
-    /// Creator's withdrawable balance (net 90% share).
-    private var availableBalance: Double { earnings?.creatorShare ?? 0 }
+    private var availableBalance: Double {
+        if ledger.creatorCents > 0 {
+            return MoneyMath.dollars(fromCents: ledger.netCents)
+        }
+        return earnings?.creatorShare ?? 0
+    }
     private var totalEarned: Double { earnings?.creatorShare ?? 0 }
     
     // MARK: - Total Earnings Card
@@ -136,7 +153,7 @@ struct EarningsManagementView: View {
                     .font(.system(size: 42, weight: .bold, design: .rounded))
                     .foregroundColor(.green)
                 
-                Text("90% creator share")
+                Text("90% creator share. MyChannel keeps 10%. This balance is already your share.")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(AppTheme.Colors.textSecondary)
             }
@@ -175,6 +192,39 @@ struct EarningsManagementView: View {
             RoundedRectangle(cornerRadius: 16)
                 .stroke(.green.opacity(0.2), lineWidth: 1)
         )
+    }
+
+    private var creatorSplitGuide: some View {
+        let tenDollars = 1000
+        let ads = MoneyMath.directSettlement(grossCents: tenDollars)
+        let apple = MoneyMath.appleSettlement(grossCents: tenDollars)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("How $10.00 is split")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(AppTheme.Colors.textPrimary)
+            splitLine("Ads", "You \(Money(cents: ads.creatorCents).formatted()) · MyChannel \(Money(cents: ads.platformCents).formatted())")
+            splitLine("Tips, thanks, memberships, gifts", "Apple \(Money(cents: apple.appleCents).formatted()) · You \(Money(cents: apple.creatorCents).formatted()) · MyChannel \(Money(cents: apple.platformCents).formatted())")
+            Text("Featuring a video is a purchase you make. It is not added to this balance.")
+                .font(.system(size: 12))
+                .foregroundColor(AppTheme.Colors.textSecondary)
+            ForEach(CreatorRevenueSource.allCases, id: \.rawValue) { source in
+                splitLine(source.title, source.usesApple ? "90% of what Apple pays" : "90% of the payment")
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AppTheme.Colors.surface, in: RoundedRectangle(cornerRadius: 16))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func splitLine(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+            Text(detail)
+                .font(.system(size: 13))
+                .foregroundColor(AppTheme.Colors.textSecondary)
+        }
     }
     
     // MARK: - Quick Actions
@@ -277,6 +327,46 @@ struct EarningsManagementView: View {
         .padding(16)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
+
+    private var ledgerSection: some View {
+        let rows = CreatorRevenueSource.allCases.filter { (ledger.bySource[$0] ?? 0) > 0 }
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("Saved creator share")
+                .font(.system(size: 20, weight: .semibold))
+            if rows.isEmpty {
+                Text("No settled payments are saved for this account yet.")
+                    .font(.system(size: 14))
+                    .foregroundColor(AppTheme.Colors.textSecondary)
+            } else {
+                Text(Money(cents: ledger.netCents).formatted())
+                    .font(.system(size: 28, weight: .bold))
+                    .foregroundColor(.green)
+                Text("After \(Money(cents: ledger.paidOutCents).formatted()) paid out. Apple kept \(Money(cents: ledger.appleCents).formatted()). MyChannel kept \(Money(cents: ledger.platformCents).formatted()).")
+                    .font(.system(size: 13))
+                    .foregroundColor(AppTheme.Colors.textSecondary)
+                ForEach(rows, id: \.rawValue) { source in
+                    let cents = ledger.bySource[source] ?? 0
+                    HStack {
+                        Text(source.title)
+                            .font(.system(size: 15, weight: .semibold))
+                        Spacer()
+                        Text(Money(cents: cents).formatted())
+                            .font(.system(size: 15, weight: .semibold))
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(source.title) \(Money(cents: cents).formatted())")
+                }
+                if ledger.hitPageLimit {
+                    Text("Showing the first 2,000 saved payments.")
+                        .font(.system(size: 12))
+                        .foregroundColor(AppTheme.Colors.textSecondary)
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AppTheme.Colors.surface, in: RoundedRectangle(cornerRadius: 16))
+    }
     
     // MARK: - Earnings Chart
 
@@ -371,14 +461,8 @@ struct EarningsManagementView: View {
     
     private var topEarningVideosSection: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("Top Earning Videos")
-                    .font(.system(size: 20, weight: .semibold))
-                Spacer()
-                Button("View All") {}
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundColor(AppTheme.Colors.primary)
-            }
+            Text(topVideosUseLedger ? "Top videos by your share" : "Top videos by views")
+                .font(.system(size: 20, weight: .semibold))
             
             if topVideos.isEmpty {
                 Text("Upload videos to start earning")

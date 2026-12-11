@@ -68,8 +68,19 @@ final class SponsorshipCRMService: ObservableObject {
             .whereField("creatorUid", isEqualTo: creatorUid)
             .order(by: "createdAt", descending: true)
             .getDocuments()
-        campaigns = snap.documents.compactMap { doc in
-            try? doc.data(as: SponsorshipCampaign.self)
+        campaigns = snap.documents.map { doc in
+            let d = doc.data()
+            return SponsorshipCampaign(
+                id: doc.documentID,
+                brandName: d["brandName"] as? String ?? "",
+                creatorUid: d["creatorUid"] as? String ?? creatorUid,
+                briefSummary: d["briefSummary"] as? String ?? "",
+                budgetUSD: d["budgetUSD"] as? Double ?? 0,
+                status: SponsorshipCampaignStatus(rawValue: d["status"] as? String ?? "") ?? .proposed,
+                deliverables: [],
+                slaDeadline: nil,
+                createdAt: (d["createdAt"] as? Timestamp)?.dateValue() ?? Date()
+            )
         }
         #endif
     }
@@ -88,6 +99,15 @@ final class SponsorshipCRMService: ObservableObject {
                 "deliverables": [],
                 "createdAt": FieldValue.serverTimestamp()
             ])
+        #endif
+    }
+
+    func updateStatus(campaignId: String, status: SponsorshipCampaignStatus) async throws {
+        guard AppConfig.Features.enableSponsorshipCRM else { return }
+        #if canImport(FirebaseFirestore)
+        try await Firestore.firestore()
+            .collection("sponsorship_campaigns").document(campaignId)
+            .updateData(["status": status.rawValue])
         #endif
     }
 

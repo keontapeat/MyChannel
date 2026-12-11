@@ -48,14 +48,13 @@ class StoryViewTracker: ObservableObject {
                 
                 if let error = error {
                     print("🚨 [StoryViewTracker] Listener error: \(error)")
-                    self.viewerCount = 1
+                    self.viewerCount = 0
                     return
                 }
                 
                 guard let data = snapshot?.data(),
                       let count = data["viewCount"] as? Int else {
-                    // No views yet, set to 1
-                    self.viewerCount = 1
+                    self.viewerCount = 0
                     return
                 }
                 
@@ -119,6 +118,14 @@ class StoryViewTracker: ObservableObject {
                     "viewers": FieldValue.arrayUnion([userId]),
                     "lastViewedAt": FieldValue.serverTimestamp()
                 ], merge: true)
+
+            try await db.collection("story_views")
+                .document(storyId)
+                .collection("viewers")
+                .document(userId)
+                .setData([
+                    "viewedAt": FieldValue.serverTimestamp()
+                ], merge: true)
             
             // 3. Update story document view count
             try await db.collection("stories")
@@ -160,16 +167,29 @@ class StoryViewTracker: ObservableObject {
         #endif
     }
     
-    /// Get viewers list for a story
+    /// Get viewers list for a story (newest first when subcollection records exist).
     func getViewers(for storyId: String) async -> [String] {
         #if canImport(FirebaseFirestore)
         let db = Firestore.firestore()
-        
+
         do {
+            let orderedSnapshot = try await db.collection("story_views")
+                .document(storyId)
+                .collection("viewers")
+                .order(by: "viewedAt", descending: true)
+                .limit(to: 200)
+                .getDocuments()
+
+            if !orderedSnapshot.documents.isEmpty {
+                let ids = orderedSnapshot.documents.map(\.documentID)
+                print("📊 [StoryViewTracker] Ordered viewers for \(storyId): \(ids.count)")
+                return ids
+            }
+
             let doc = try await db.collection("story_views")
                 .document(storyId)
                 .getDocument()
-            
+
             let viewers = doc.data()?["viewers"] as? [String] ?? []
             print("📊 [StoryViewTracker] Viewers for \(storyId): \(viewers.count)")
             return viewers

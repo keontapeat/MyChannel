@@ -71,6 +71,17 @@ final class VideoPlaybackQueueTests: XCTestCase {
         XCTAssertFalse(q.hasNext)
     }
 
+    func testNextPlayableSkipsUnavailableWhenOffline() {
+        let a = video("a")
+        let b = video("b")
+        let c = video("c")
+        var q = VideoPlaybackQueue()
+        q.set(queue: [a, b, c], startingAt: a)
+        XCTAssertEqual(q.nextPlayable(isConnected: true, isAvailableOffline: { _ in false })?.id, b.id)
+        XCTAssertEqual(q.nextPlayable(isConnected: false, isAvailableOffline: { $0 == "c" })?.id, c.id)
+        XCTAssertNil(q.nextPlayable(isConnected: false, isAvailableOffline: { _ in false }))
+    }
+
     func testStartingAtMissingVideoInsertsAtFront() {
         let a = video("a")
         let b = video("b")

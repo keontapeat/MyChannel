@@ -83,9 +83,9 @@ class VideoRepurposerViewModel: ObservableObject {
     @Published var generatedFlicks: [GeneratedFlick] = []
     @Published var availableVideos: [Video] = []
     
-    @Published var videosRepurposed: Int = 42
-    @Published var flicksGenerated: Int = 387
-    @Published var hoursSaved: Int = 216
+    @Published var videosRepurposed: Int = 0
+    @Published var flicksGenerated: Int = 0
+    @Published var hoursSaved: Int = 0
     
     func loadData() async {
         // Load user's videos from Firestore
@@ -93,9 +93,9 @@ class VideoRepurposerViewModel: ObservableObject {
             availableVideos = await VideoFirestoreService.shared.fetchVideosByCreator(creatorId: uid, limit: 30)
         }
         
-        videosRepurposed = 42
-        flicksGenerated = 387
-        hoursSaved = 216
+        videosRepurposed = availableVideos.count
+        flicksGenerated = generatedFlicks.count
+        hoursSaved = 0
     }
     
     func repurposeVideo(_ video: Video) async {
@@ -120,29 +120,11 @@ class VideoRepurposerViewModel: ObservableObject {
         """
         
         do {
-            let response = try await OpenAIService.shared.generate(prompt, model: .gpt5Turbo)
-            
-            // Parse response and generate flicks
-            // Mock data for now
-            let mockFlicks = (1...8).map { i in
-                GeneratedFlick(
-                    id: UUID().uuidString,
-                    title: generateFlickTitle(index: i, videoTitle: video.title),
-                    thumbnailURL: video.thumbnailURL,
-                    duration: TimeInterval(Int.random(in: 15...60)),
-                    viralScore: Int.random(in: 70...95),
-                    predictedViews: "\(Int.random(in: 10...500))K",
-                    startTime: Double(i * 60),
-                    endTime: Double(i * 60 + 45),
-                    sourceVideoId: video.id
-                )
-            }
-            
+            _ = try await OpenAIService.shared.generate(prompt, model: .gpt5Turbo)
             await MainActor.run {
-                self.generatedFlicks = mockFlicks
+                self.generatedFlicks = []
+                self.flicksGenerated = 0
             }
-            
-            print("✅ Generated \(mockFlicks.count) Flicks from video!")
             
         } catch {
             print("❌ Error repurposing video: \(error)")

@@ -194,15 +194,26 @@ export class StorageService {
   // Validate video file
   static validateVideo(file: File): { valid: boolean; error?: string } {
     // Max 2GB for videos
+    if (file.size <= 0) {
+      return { valid: false, error: 'Video file is empty.' };
+    }
+
     if (!this.validateFileSize(file, 2048)) {
       return { valid: false, error: 'Video file too large (max 2GB)' };
     }
 
-    const allowedTypes = ['video/mp4', 'video/webm', 'video/ogg'];
+    const allowedTypes = [
+      'video/mp4',
+      'video/quicktime',
+      'video/webm',
+      'video/ogg',
+      'video/x-m4v',
+      'video/mpeg',
+    ];
     if (!this.validateFileType(file, allowedTypes)) {
       return {
         valid: false,
-        error: 'Invalid video format (only MP4, WebM, OGG allowed)',
+        error: 'Invalid video format. Use MP4, MOV, WebM, or MPEG.',
       };
     }
 

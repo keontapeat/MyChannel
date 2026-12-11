@@ -185,7 +185,7 @@ struct SuperThanksSheet: View {
                     }
                 }
                 
-                Text("will receive 70% of your Super Thanks")
+                Text("will receive 90% of what Apple pays MyChannel")
                     .font(.system(size: 13))
                     .foregroundColor(AppTheme.Colors.textSecondary)
             }
@@ -361,7 +361,7 @@ struct SuperThanksSheet: View {
                 .foregroundColor(AppTheme.Colors.textTertiary)
                 .multilineTextAlignment(.center)
             
-            Text("Creators receive 70% • Non-refundable")
+            Text("Creators receive 90% after Apple's fee • Non-refundable")
                 .font(.system(size: 11))
                 .foregroundColor(AppTheme.Colors.textTertiary)
         }
@@ -437,7 +437,7 @@ struct SuperThanksSheet: View {
                 guard let product = products.first else {
                     // Product not in App Store Connect — never grant digital goods free in Release (3.1.1)
 #if DEBUG
-                    await saveSuperThanks()
+                    await saveSuperThanks(grossCents: selectedAmount.amountCents)
                     isSending = false
                     showingSuccess = true
                     HapticManager.shared.successPattern()
@@ -451,7 +451,8 @@ struct SuperThanksSheet: View {
                 case .success(let verification):
                     switch verification {
                     case .verified(let transaction):
-                        await saveSuperThanks()
+                        let grossCents = MoneyMath.cents(fromDollars: NSDecimalNumber(decimal: product.price).doubleValue)
+                        await saveSuperThanks(grossCents: grossCents)
                         await transaction.finish()
                         isSending = false
                         showingSuccess = true
@@ -469,7 +470,7 @@ struct SuperThanksSheet: View {
             } catch {
                 // IAP unavailable — free grant only in DEBUG (Guideline 3.1.1)
 #if DEBUG
-                await saveSuperThanks()
+                await saveSuperThanks(grossCents: selectedAmount.amountCents)
                 isSending = false
                 showingSuccess = true
                 HapticManager.shared.successPattern()
@@ -480,26 +481,35 @@ struct SuperThanksSheet: View {
         }
     }
     
-    private func saveSuperThanks() async {
+    private func saveSuperThanks(grossCents: Int) async {
         #if canImport(FirebaseFirestore)
         let db = Firestore.firestore()
-        let amountCents = selectedAmount.amountCents
-        let creatorShareCents = MoneyMath.superThanksCreatorShareCents(grossCents: amountCents)
-        let thanksData: [String: Any] = [
-            "id": UUID().uuidString,
-            "videoId": video.id,
-            "creatorId": video.creatorId,
-            "senderId": AppState.shared.currentUser?.id ?? "",
-            "senderName": AppState.shared.currentUser?.displayName ?? "Anonymous",
-            "amount": MoneyMath.dollars(fromCents: amountCents),
-            "amountCents": amountCents,
-            "creatorShareCents": creatorShareCents,
-            "platformFeeCents": amountCents - creatorShareCents,
+        let amountCents = grossCents
+                let appleCents = MoneyMath.platformFeeCents(grossCents: amountCents, feePercent: MoneyMath.appleFeePercent)
+                let creatorShareCents = MoneyMath.superThanksCreatorShareCents(grossCents: amountCents)
+                let thanksData: [String: Any] = [
+                    "id": UUID().uuidString,
+                    "videoId": video.id,
+                    "creatorId": video.creatorId,
+                    "senderId": AppState.shared.currentUser?.id ?? "",
+                    "senderName": AppState.shared.currentUser?.displayName ?? "Anonymous",
+                    "amount": MoneyMath.dollars(fromCents: amountCents),
+                    "amountCents": amountCents,
+                    "appleFeeCents": appleCents,
+                    "creatorShareCents": creatorShareCents,
+                    "platformFeeCents": max(0, amountCents - appleCents - creatorShareCents),
             "message": customMessage.isEmpty ? "Thank you!" : customMessage,
             "createdAt": FieldValue.serverTimestamp()
         ]
         
         try? await db.collection("super-thanks").addDocument(data: thanksData)
+        try? await CreatorPayoutService.shared.recordSettlement(
+            creatorId: video.creatorId,
+            videoId: video.id,
+            source: .superThanks,
+            grossCents: amountCents,
+            detail: customMessage
+        )
         print("✅ [SuperThanks] Sent $\(MoneyMath.dollars(fromCents: amountCents)) to \(video.creator.displayName)")
         #endif
     }

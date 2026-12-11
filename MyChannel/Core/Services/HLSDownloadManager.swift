@@ -12,6 +12,7 @@ final class HLSDownloadManager: NSObject, ObservableObject {
     private var continuations: [URL: CheckedContinuation<URL, Error>] = [:]
     private var progressHandlers: [URL: (Double) -> Void] = [:]
     private var destinationTitles: [URL: String] = [:]
+    private var minimumBitrates: [URL: Int] = [:]
 
     override private init() {
         super.init()
@@ -27,6 +28,7 @@ final class HLSDownloadManager: NSObject, ObservableObject {
     func downloadAndWait(
         url: URL,
         title: String,
+        minimumBitrate: Int = 2_000_000,
         progressHandler: ((Double) -> Void)? = nil
     ) async throws -> URL {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
@@ -38,16 +40,17 @@ final class HLSDownloadManager: NSObject, ObservableObject {
                 self.continuations[url] = continuation
                 self.progressHandlers[url] = progressHandler
                 self.destinationTitles[url] = title
-                self.startDownload(url: url, title: title)
+                self.minimumBitrates[url] = minimumBitrate
+                self.startDownload(url: url, title: title, minimumBitrate: minimumBitrate)
             }
         }
     }
 
     /// Starts an HLS download (fire-and-forget). Prefer `downloadAndWait` from OfflineDownloadService.
-    func startDownload(url: URL, title: String) {
+    func startDownload(url: URL, title: String, minimumBitrate: Int = 2_000_000) {
         let asset = AVURLAsset(url: url)
         let options: [String: Any] = [
-            AVAssetDownloadTaskMinimumRequiredMediaBitrateKey: 2_000_000
+            AVAssetDownloadTaskMinimumRequiredMediaBitrateKey: minimumBitrate
         ]
 
         guard let task = downloadSession.makeAssetDownloadTask(
@@ -97,6 +100,7 @@ final class HLSDownloadManager: NSObject, ObservableObject {
         activeDownloads.removeValue(forKey: url)
         progressHandlers.removeValue(forKey: url)
         destinationTitles.removeValue(forKey: url)
+        minimumBitrates.removeValue(forKey: url)
         if let cont = continuations.removeValue(forKey: url) {
             cont.resume(throwing: error)
         }
@@ -106,6 +110,7 @@ final class HLSDownloadManager: NSObject, ObservableObject {
         activeDownloads.removeValue(forKey: url)
         progressHandlers.removeValue(forKey: url)
         destinationTitles.removeValue(forKey: url)
+        minimumBitrates.removeValue(forKey: url)
         if let cont = continuations.removeValue(forKey: url) {
             cont.resume(returning: location)
         }

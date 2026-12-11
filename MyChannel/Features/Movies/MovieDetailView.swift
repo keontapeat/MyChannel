@@ -9,6 +9,7 @@ struct MovieDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var appState: AppState
     @StateObject var library = MovieLibraryService.shared
+    @State var hydratedMovie: FreeMovie?
     @State var showPlayer = false
     @State var showTrailerPlayer = false
     @State var video: Video?
@@ -19,11 +20,14 @@ struct MovieDetailView: View {
     @State private var showFullOverview = false
     @State var resumeProgress: Double = 0
     @State var resumeSeconds: Double = 0
-    @State private var relatedMovie: FreeMovie?
+    @State var relatedMovie: FreeMovie?
     
     private let headerHeight: CGFloat = 400
     private let posterWidth: CGFloat = 110
     private let posterHeight: CGFloat = 165
+
+    /// TMDB-enriched metadata merged over the incoming row.
+    var displayMovie: FreeMovie { hydratedMovie ?? movie }
 
     // MARK: - Main Body
     var body: some View {
@@ -52,6 +56,14 @@ struct MovieDetailView: View {
         .ignoresSafeArea(edges: .top)
         .onAppear(perform: setupVideo)
         .task { await loadResumeAndList() }
+        .task(id: movie.id) { await enrichMovieMetadataIfNeeded() }
+        .task(id: movie.id) { await playIfArmed() }
+        .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { notification in
+            handlePublicDomainEnded(notification)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .publicDomainPlayNow)) { notification in
+            handlePublicDomainPlayNow(notification)
+        }
         .fullScreenCover(isPresented: $showPlayer) {
             if let video {
                 // Use the immersive fullscreen that reuses the Global player
@@ -68,12 +80,10 @@ struct MovieDetailView: View {
             }
         }
         .fullScreenCover(isPresented: $showTrailerPlayer) {
-            if let t = movie.trailerURL {
-                TrailerPlayerView(trailerURLString: t) {
-                    showTrailerPlayer = false
-                }
-                .preferredColorScheme(.dark)
+            TrailerPlayerView(videoIDs: displayMovie.trailerPlaybackVideoIDs) {
+                showTrailerPlayer = false
             }
+            .preferredColorScheme(.dark)
         }
         .fullScreenCover(item: $relatedMovie) { picked in
             MovieDetailView(movie: picked)
@@ -82,14 +92,14 @@ struct MovieDetailView: View {
         .alert("Stream Unavailable", isPresented: $showUnavailableAlert) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("This title doesn't have a direct in-app stream yet.")
+            Text("The full movie isn't available yet. A trailer preview isn't on this title either.")
         }
     }
     
     // MARK: - Hero Section
     private func heroSection(geometry: GeometryProxy) -> some View {
         MovieDetailHero(
-            movie: movie,
+            movie: displayMovie,
             geometry: geometry,
             headerHeight: headerHeight,
             scrollOffset: scrollOffset,
@@ -147,7 +157,7 @@ struct MovieDetailView: View {
     
     // MARK: - Floating Header Title
     private var floatingHeaderTitle: some View {
-        Text(movie.title)
+        Text(displayMovie.title)
             .font(.system(size: 18, weight: .bold))
             .foregroundColor(.white)
             .opacity(headerOpacity)
@@ -171,23 +181,35 @@ struct MovieDetailView: View {
         VStack(alignment: .leading, spacing: 24) {
             mainActionButtons
 
-            if !movie.overview.isEmpty {
-                MovieDetailOverviewSection(overview: movie.overview, showFullOverview: $showFullOverview)
+            if !displayMovie.overview.isEmpty {
+                MovieDetailOverviewSection(overview: displayMovie.overview, showFullOverview: $showFullOverview)
             }
 
-            MovieDetailMetadataGrid(movie: movie)
+            MovieDetailMetadataGrid(movie: displayMovie)
 
-            if !movie.cast.isEmpty {
-                MovieDetailCastSection(cast: movie.cast)
+            if !displayMovie.cast.isEmpty {
+                MovieDetailCastSection(cast: displayMovie.cast)
             }
 
-            if !movie.genre.isEmpty {
-                MovieDetailGenresSection(genres: movie.genre.map { $0.displayName })
+            if !displayMovie.genre.isEmpty {
+                MovieDetailGenresSection(genres: displayMovie.genre.map { $0.displayName })
             }
 
-            MovieDetailRelatedSection(movie: movie) { picked in
+            MovieDetailRelatedSection(movie: displayMovie) { picked in
                 relatedMovie = picked
             }
+
+            if displayMovie.isApprovalSafePreview && !AppConfig.Features.enableThirdPartyCatalog {
+                Text("Trailer preview only. Full movie streaming is not available in this version.")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(.white.opacity(0.55))
+                    .accessibilityLabel("Trailer preview only. Full movie streaming is not available in this version.")
+            }
+
+            Text("Metadata may be sourced from TMDB. This app is not endorsed or certified by TMDB.")
+                .font(.system(size: 11))
+                .foregroundColor(.white.opacity(0.4))
+                .accessibilityLabel("TMDB attribution")
 
             Color.clear.frame(height: 40)
         }

@@ -301,8 +301,12 @@ final class VSMatchComplianceService: ObservableObject, ComplianceChecking {
     func getDailyWagerAmount(userId: String) async -> Double {
         #if canImport(FirebaseFirestore)
         do {
-            // Local start-of-day for UX preview; authoritative gate uses UTC in escrow index.js.
-            let today = Calendar.current.startOfDay(for: Date())
+            // Use UTC midnight to match the server-side escrow window in index.js.
+            // Calendar.current would use the device timezone and cause a client/server
+            // mismatch of up to ±12 hours near timezone boundaries.
+            var utcCalendar = Calendar(identifier: .gregorian)
+            utcCalendar.timeZone = TimeZone(identifier: "UTC")!
+            let today = utcCalendar.startOfDay(for: Date())
             let snapshot = try await db.collection("vs_match_transactions")
                 .whereField("userId", isEqualTo: userId)
                 .whereField("type", isEqualTo: "wager")

@@ -4,6 +4,8 @@ import Combine
 // MARK: - 🔥 MYCHANNEL MUSIC HUB - Custom Design 🔥
 
 struct MusicHubView: View {
+    private static let artistCTADismissedKey = "music.hub.artistCTA.dismissed.v1"
+
     @EnvironmentObject var appState: AppState
     @StateObject private var featuredService = FeaturedArtistService.shared
     @State private var trending: [CatalogSong] = []
@@ -39,11 +41,31 @@ struct MusicHubView: View {
     @State private var showMerch: Bool = false
     @State private var showDiscover: Bool = false
     @State private var showUploadSheet: Bool = false
-    @State private var showArtistCTA: Bool = true
+    @State private var showArtistCTA: Bool = !UserDefaults.standard.bool(forKey: MusicHubView.artistCTADismissedKey)
     @State private var showArtistDashboard: Bool = false
     @StateObject private var discoveryFeed = MusicDiscoveryFeedService.shared
+    @StateObject private var notifStore = NotificationsStore.shared
+    @State private var showCreatorNewDropsList = false
+    @State private var showCreatorTrendingList = false
+    @StateObject private var playlistService = PlaylistService.shared
     
     enum Segment: String, CaseIterable { case songs = "Songs", artists = "Artists", albums = "Albums" }
+
+    private var displayTrending: [CatalogSong] {
+        guard let mood = selectedMood else { return trending }
+        let keywords = mood.matchKeywords
+        let filtered = trending.filter { song in
+            keywords.contains { keyword in
+                song.title.localizedCaseInsensitiveContains(keyword)
+                    || song.artist.localizedCaseInsensitiveContains(keyword)
+            }
+        }
+        return filtered.isEmpty ? trending : filtered
+    }
+
+    private var scrollBottomInset: CGFloat {
+        preview.currentTrackId != nil ? 148 : AppConfig.UI.homeTabBarScrollInset
+    }
     
     var body: some View {
         NavigationStack {
@@ -59,6 +81,13 @@ struct MusicHubView: View {
                         
                         VStack(spacing: 32) {
                             quickActionsRow
+                            searchBar
+                            segmentControl
+                            moodFilterRow
+
+                            if !appState.isAuthenticated {
+                                musicGuestBanner
+                            }
 
                             if showArtistCTA {
                                 artistUploadCTA
@@ -66,35 +95,23 @@ struct MusicHubView: View {
 
                             hubLoadStateSection
                             discoveryLoadStateSection
-                            newArtistDropsSection
-                            trendingOnMyChannelSection
 
-                            // Pinned Artists
-                            discoverArtistsSection
-                            
-                            // On Repeat
-                            onRepeatSection
-                            
-                            // Top Charts
-                            topChartsSection
-                            
-                            // Top Artists
-                            topArtistsSection
-                            
-                            // Top Songs
-                            topSongsSection
-                            
-                            // Top Albums
-                            topAlbumsSection
-                            
-                            // New Releases
-                            newReleasesListSection
-                            
-                            // Bottom padding for now playing bar
-                            Spacer().frame(height: 100)
+                            segmentScrollContent
+
+                            Spacer().frame(height: scrollBottomInset)
                         }
                         .padding(.vertical, 24)
                     }
+                }
+                .refreshable {
+                    await load()
+                    await discoveryFeed.fetchAll()
+                }
+
+                if preview.currentTrackId != nil {
+                    MusicHubPreviewBar(onExpand: { showNowPlaying = true })
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 10)
                 }
             }
             .navigationTitle("")
@@ -112,8 +129,9 @@ struct MusicHubView: View {
                             Text("Back")
                                 .font(.system(size: 17))
                         }
-                        .foregroundColor(.red)
+                        .foregroundColor(AppTheme.Colors.primary)
                     }
+                    .accessibilityLabel("Back")
                 }
                 ToolbarItem(placement: .principal) {
                     Text("Music")
@@ -144,9 +162,14 @@ struct MusicHubView: View {
             .task { await load() }
             .onAppear { 
                 loadRecentQueries()
+                showArtistCTA = !UserDefaults.standard.bool(forKey: Self.artistCTADismissedKey)
+                playlistService.loadRecentlyPlayed()
                 withAnimation(.easeOut(duration: 0.8)) {
                     animateHero = true
                 }
+            }
+            .onChange(of: selectedMood) { _ in
+                HapticManager.shared.impact(style: .light)
             }
             .onDisappear {
                 searchTask?.cancel()
@@ -222,6 +245,12 @@ struct MusicHubView: View {
             .navigationDestination(isPresented: $showArtistDashboard) {
                 ArtistDashboardView()
             }
+            .sheet(isPresented: $showCreatorNewDropsList) {
+                CreatorMusicListView(mode: .newDrops, tracks: discoveryFeed.newDrops)
+            }
+            .sheet(isPresented: $showCreatorTrendingList) {
+                CreatorMusicListView(mode: .trending, tracks: discoveryFeed.trendingUploads)
+            }
         }
     }
     
@@ -293,13 +322,16 @@ struct MusicHubView: View {
                     Image(systemName: "bell")
                         .font(.system(size: 20, weight: .medium))
                         .foregroundColor(.primary)
-                        .overlay(
-                            Circle()
-                                .fill(Color.red)
-                                .frame(width: 8, height: 8)
-                                .offset(x: 8, y: -8)
-                        )
+                        .overlay {
+                            if notifStore.unreadCount > 0 {
+                                Circle()
+                                    .fill(Color.red)
+                                    .frame(width: 8, height: 8)
+                                    .offset(x: 8, y: -8)
+                            }
+                        }
                 }
+                .accessibilityLabel(notifStore.unreadCount > 0 ? "Notifications, \(notifStore.unreadCount) unread" : "Notifications")
                 
                 Button {
                     showDiscover = true
@@ -378,13 +410,16 @@ struct MusicHubView: View {
                     HapticManager.shared.impact(style: .medium)
                 }
                 QuickActionButton(icon: "clock.arrow.circlepath", title: "History") {
+                    showListeningStats = true
                     HapticManager.shared.impact(style: .light)
                 }
                 QuickActionButton(icon: "heart.fill", title: "Favorites") {
+                    showLibrary = true
                     HapticManager.shared.impact(style: .light)
                 }
                 QuickActionButton(icon: "antenna.radiowaves.left.and.right", title: "Radio") {
-                    HapticManager.shared.impact(style: .light)
+                    startCreatorRadio()
+                    HapticManager.shared.impact(style: .medium)
                 }
                 QuickActionButton(icon: "music.mic", title: "Lyrics") {
                     showNowPlaying = true
@@ -445,6 +480,7 @@ struct MusicHubView: View {
                     .clipShape(Capsule())
             }
             Button {
+                UserDefaults.standard.set(true, forKey: Self.artistCTADismissedKey)
                 withAnimation(.easeOut(duration: 0.2)) { showArtistCTA = false }
             } label: {
                 Image(systemName: "xmark")
@@ -505,7 +541,7 @@ struct MusicHubView: View {
                     .foregroundColor(.secondary)
             }
             .frame(maxWidth: .infinity)
-        } else if let error = discoveryFeed.errorMessage,
+        } else if let error = discoveryFeed.userFacingError,
                   discoveryFeed.newDrops.isEmpty,
                   discoveryFeed.trendingUploads.isEmpty {
             musicStateMessage(
@@ -516,7 +552,10 @@ struct MusicHubView: View {
             ) {
                 Task { await discoveryFeed.fetchAll() }
             }
-        } else if discoveryFeed.newDrops.isEmpty && discoveryFeed.trendingUploads.isEmpty {
+        } else if !discoveryFeed.isLoading,
+                  discoveryFeed.newDrops.isEmpty,
+                  discoveryFeed.trendingUploads.isEmpty,
+                  discoveryFeed.userFacingError == nil {
             musicStateMessage(
                 icon: "sparkles",
                 title: "Fresh drops are on the way",
@@ -562,8 +601,9 @@ struct MusicHubView: View {
                 title: "New Artist Drops",
                 subtitle: "Fresh uploads from creators",
                 icon: "music.note.list",
-                iconColor: Color(red: 0.88, green: 0.15, blue: 0.25),
-                showSeeAll: true
+                iconColor: AppTheme.Colors.primary,
+                showSeeAll: discoveryFeed.newDrops.count > 4,
+                seeAllAction: { showCreatorNewDropsList = true }
             )
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 12) {
@@ -585,7 +625,8 @@ struct MusicHubView: View {
                 subtitle: "Most streamed creator tracks",
                 icon: "flame.fill",
                 iconColor: .orange,
-                showSeeAll: true
+                showSeeAll: discoveryFeed.trendingUploads.count > 4,
+                seeAllAction: { showCreatorTrendingList = true }
             )
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 12) {
@@ -598,6 +639,80 @@ struct MusicHubView: View {
         }
     }
     
+    // MARK: - Guest / segment shell
+
+    private var musicGuestBanner: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "person.crop.circle.badge.plus")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundColor(AppTheme.Colors.primary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Sign in for your library")
+                    .font(.system(size: 15, weight: .semibold))
+                Text("Save favorites, history, and uploads across devices.")
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+            }
+            Spacer()
+            Button("Sign in") {
+                NotificationCenter.default.post(name: .presentSignInSheet, object: nil)
+                HapticManager.shared.impact(style: .medium)
+            }
+            .font(.system(size: 13, weight: .bold))
+            .foregroundColor(AppTheme.Colors.primary)
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(AppTheme.Colors.surface)
+        )
+        .padding(.horizontal, 20)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var segmentScrollContent: some View {
+        switch segment {
+        case .songs:
+            songsSegmentContent
+        case .artists:
+            artistsSegmentContent
+        case .albums:
+            albumsSegmentContent
+        }
+    }
+
+    @ViewBuilder
+    private var songsSegmentContent: some View {
+        if !discoveryFeed.newDrops.isEmpty { newArtistDropsSection }
+        if !discoveryFeed.trendingUploads.isEmpty { trendingOnMyChannelSection }
+        discoverSection
+        genreBrowseSection
+        onRepeatSection
+        topChartsSection
+        topSongsSection
+        radioStationsSection
+        recentlyPlayedHubSection
+        newReleasesListSection
+        concertsPreviewSection
+        discoverArtistsSection
+        if selectedMood == nil { subscriptionCTA }
+    }
+
+    @ViewBuilder
+    private var artistsSegmentContent: some View {
+        discoverArtistsSection
+        topArtistsSection
+        localSection
+    }
+
+    @ViewBuilder
+    private var albumsSegmentContent: some View {
+        topAlbumsSection
+        albumsSection
+        spatialAudioSection
+    }
+
     // MARK: - Mood Filter Row
     
     private var moodFilterRow: some View {
@@ -851,13 +966,18 @@ struct MusicHubView: View {
             }
             .padding(.horizontal, 24)
             
-            if trending.isEmpty && loading {
+            if displayTrending.isEmpty && loading {
                 ProgressView().tint(.secondary)
                     .frame(maxWidth: .infinity).padding(.vertical, 12)
+            } else if displayTrending.isEmpty, let mood = selectedMood {
+                Text("No \(mood.rawValue) tracks in this mix yet. Try another mood or clear the filter.")
+                    .font(.system(size: 14))
+                    .foregroundColor(.secondary)
+                    .padding(.horizontal, 24)
             } else {
-                let cap = min(trending.count, 100)
+                let cap = min(displayTrending.count, 100)
                 let pages = stride(from: 0, to: cap, by: 5).map { i in
-                    Array(trending[i..<min(i + 5, cap)])
+                    Array(displayTrending[i..<min(i + 5, cap)])
                 }
                 
                 TabView(selection: $topSongsPage) {
@@ -1150,17 +1270,18 @@ struct MusicHubView: View {
     
     // MARK: - Recently Played Section
     
-    private var recentlyPlayedSection: some View {
+    private var recentlyPlayedHubSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             MusicSectionHeader(
                 title: "Recently Played",
                 subtitle: nil,
                 icon: "clock.arrow.circlepath",
-                iconColor: .purple,
-                showSeeAll: true
+                iconColor: AppTheme.Colors.primary,
+                showSeeAll: !playlistService.recentlyPlayed.isEmpty,
+                seeAllAction: { showListeningStats = true }
             )
-            
-            if trending.isEmpty {
+
+            if playlistService.recentlyPlayed.isEmpty {
                 Text("Start listening to see your history")
                     .font(.system(size: 14))
                     .foregroundColor(.secondary)
@@ -1168,8 +1289,37 @@ struct MusicHubView: View {
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 14) {
-                        ForEach(trending.prefix(8), id: \.id) { song in
-                            RecentlyPlayedCard(song: song)
+                        ForEach(playlistService.recentlyPlayed.prefix(12)) { track in
+                            Button {
+                                if let raw = track.previewURL, let url = URL(string: raw) {
+                                    preview.play(
+                                        url: url,
+                                        trackId: track.id,
+                                        title: track.title,
+                                        artist: track.artist,
+                                        artworkURL: track.artworkURL.flatMap(URL.init(string:))
+                                    )
+                                    HapticManager.shared.impact(style: .medium)
+                                } else {
+                                    showNowPlaying = true
+                                }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    AppAsyncImage(url: track.artworkURL.flatMap(URL.init(string:))) { img in
+                                        img.resizable().scaledToFill()
+                                    } placeholder: {
+                                        RoundedRectangle(cornerRadius: 10).fill(AppTheme.Colors.surface)
+                                    }
+                                    .frame(width: 100, height: 100)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    Text(track.title)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(.primary)
+                                        .lineLimit(1)
+                                        .frame(width: 100, alignment: .leading)
+                                }
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                     .padding(.horizontal, 20)
@@ -1496,6 +1646,9 @@ struct MusicHubView: View {
             let freshFriendArtists: [CatalogArtist] = await withTaskGroup(of: CatalogArtist.self) { group in
                 for friend in FeaturedFriendArtist.friends {
                     group.addTask {
+                        if friend.isLocalOnly {
+                            return friend.catalogArtist
+                        }
                         if let freshURL = await MusicCatalogService.shared.freshArtworkURL(
                             forArtistId: friend.appleMusicId
                         ), !freshURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1531,8 +1684,44 @@ struct MusicHubView: View {
             return
         } catch {
             loading = false
-            loadError = error.localizedDescription
+            loadError = FirestoreUserFacingError.message(for: error, context: "your music hub")
         }
+    }
+
+    private func startCreatorRadio() {
+        let pool = discoveryFeed.trendingUploads + discoveryFeed.newDrops
+        var items: [PreviewQueueItem] = []
+        var seen = Set<String>()
+        for track in pool.shuffled() {
+            guard seen.insert(track.id).inserted else { continue }
+            items.append(
+                PreviewQueueItem(
+                    trackId: track.id,
+                    url: track.playbackURL,
+                    title: track.title,
+                    artist: track.artistName,
+                    artworkURL: track.artworkURL.flatMap(URL.init(string:))
+                )
+            )
+            if items.count >= 25 { break }
+        }
+        if items.isEmpty {
+            let catalog: [PreviewQueueItem] = trending.shuffled().compactMap { s in
+                guard let p = s.previewUrl, let u = URL(string: p) else { return nil }
+                return PreviewQueueItem(
+                    trackId: String(s.id),
+                    url: u,
+                    title: s.title,
+                    artist: s.artist,
+                    artworkURL: URL(string: s.artworkUrl ?? "")
+                )
+            }
+            if !catalog.isEmpty {
+                preview.queueAndPlay(Array(catalog.prefix(25)))
+            }
+            return
+        }
+        preview.queueAndPlay(items)
     }
 
     private func performSearch() async {

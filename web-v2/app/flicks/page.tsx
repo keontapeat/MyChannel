@@ -161,7 +161,7 @@ const FlicksPage = () => {
   return (
     <>
       <header className="pointer-events-none fixed inset-x-0 top-0 z-40 flex items-center justify-center px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)]">
-        <div className="pointer-events-auto flex items-center gap-4 rounded-full bg-black/15 px-3 py-2 backdrop-blur-sm">
+        <div className="pointer-events-auto flex items-center gap-4 rounded-full bg-black/60 px-3 py-2">
           {(['Flicks', 'Following'] as const).map((feed) => (
             <button
               key={feed}

@@ -591,6 +591,7 @@ private struct HistoryRow: View {
                 }
             }
             .frame(width: 130, height: 73)
+            .youtubeDownloadBadge(videoId: item.contentId)
 
             VStack(alignment: .leading, spacing: 6) {
                 Text(item.title)

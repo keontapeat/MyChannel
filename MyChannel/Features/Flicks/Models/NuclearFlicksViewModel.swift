@@ -44,6 +44,8 @@ class NuclearFlicksViewModel: ObservableObject {
     private var engagementSessionIDs: [String: String] = [:]
     private var hydratedFlickLikeIDs: Set<String> = []
     private var hydratedLikesUserId: String?
+    private var engagementListener: ListenerRegistration?
+    @Published var commentsFocusComposer = false
     private var validatedURLs: Set<String> = []
     private var invalidURLs: Set<String> = []
     private let blacklistKey = "NuclearFlicks_DeadURLBlacklist"
@@ -67,6 +69,7 @@ class NuclearFlicksViewModel: ObservableObject {
     
     deinit {
         rotationTimer?.invalidate()
+        engagementListener?.remove()
     }
     
     // MARK: - Data Loading
@@ -141,7 +144,49 @@ class NuclearFlicksViewModel: ObservableObject {
         #endif
 
         await hydrateFlickLikeState(for: flicks.map(\.id))
+        if let first = flicks.first {
+            observeEngagement(for: first)
+        }
     }
+
+    /// Loads shorts from creators the user follows (Firestore `in` query, max 30 creators).
+    func loadFollowingFlicksIfNeeded() async {
+        #if canImport(FirebaseFirestore)
+        let creatorIds = Array(AppState.shared.subscriptions.prefix(30))
+        guard !creatorIds.isEmpty else {
+            followingFeedFlicks = []
+            return
+        }
+        do {
+            let db = Firestore.firestore()
+            var collected: [NuclearFlick] = []
+            for start in stride(from: 0, to: creatorIds.count, by: 10) {
+                let chunk = Array(creatorIds[start..<min(start + 10, creatorIds.count)])
+                let flickSnap = try await db.collection("flicks")
+                    .whereField("creatorId", in: chunk)
+                    .order(by: "createdAt", descending: true)
+                    .limit(to: 15)
+                    .getDocuments()
+                collected.append(contentsOf: flickSnap.documents.compactMap { parseFlickFromDocument($0) })
+            }
+            let creatorSet = Set(creatorIds)
+            let fromVideos = await loadPublicVideoFlicks(limit: 80)
+                .filter { creatorSet.contains($0.creator.id) }
+            let merged = await validateFlicks(
+                mergePlayableFlicks(primary: collected, fallback: fromVideos, minimumCount: 0)
+            )
+            followingFeedFlicks = merged
+            await hydrateFlickLikeState(for: merged.map(\.id))
+        } catch {
+            print("⚠️ [NuclearFlicks] Following feed load failed: \(error.localizedDescription)")
+            followingFeedFlicks = flicks.filter { followedCreatorIds.contains($0.creator.id) }
+        }
+        #else
+        followingFeedFlicks = []
+        #endif
+    }
+
+    @Published private(set) var followingFeedFlicks: [NuclearFlick] = []
     
     private func loadRecommendedFeedIfAvailable(limit: Int) async -> Bool {
         guard let userId = AppState.shared.currentUser?.id else { return false }
@@ -275,20 +320,34 @@ class NuclearFlicksViewModel: ObservableObject {
             likedFlickIds.remove(baseId)
             AppState.shared.likedVideos.remove(baseId)
         }
+        applyEngagementDelta(
+            flickId: baseId,
+            likeDelta: nextLiked ? 1 : -1
+        )
 
         Task { [weak self] in
-            let succeeded = await self?.persistFlickLikeState(
+            guard let self else { return }
+            let markerOK = await self.persistFlickLikeState(
                 flickId: baseId,
                 userId: userId,
                 isLiked: nextLiked
-            ) ?? false
-            guard let self, !succeeded, self.likedFlickIds.contains(baseId) == nextLiked else { return }
+            )
+            if flick.engagementStore == .videos {
+                _ = await self.recordEngagementEvent(
+                    flickId: baseId,
+                    store: .videos,
+                    type: nextLiked ? "like" : "unlike"
+                )
+            }
+            guard !markerOK, self.likedFlickIds.contains(baseId) == nextLiked else { return }
             if wasLiked {
                 self.likedFlickIds.insert(baseId)
                 AppState.shared.likedVideos.insert(baseId)
+                self.applyEngagementDelta(flickId: baseId, likeDelta: 1)
             } else {
                 self.likedFlickIds.remove(baseId)
                 AppState.shared.likedVideos.remove(baseId)
+                self.applyEngagementDelta(flickId: baseId, likeDelta: -1)
             }
         }
     }
@@ -350,12 +409,115 @@ class NuclearFlicksViewModel: ObservableObject {
         return savedFlickIds.contains(baseId)
     }
     
-    func openComments(flick: NuclearFlick) {
+    func openComments(flick: NuclearFlick, focusComposer: Bool = false) {
+        commentsFocusComposer = focusComposer
         commentsFlick = flick
     }
     
     func openShare(flick: NuclearFlick) {
         shareFlick = flick
+    }
+
+    func recordShareCompleted(for flick: NuclearFlick) {
+        applyEngagementDelta(flickId: flick.id, shareDelta: 1)
+        Task { [weak self] in
+            _ = await self?.recordEngagementEvent(
+                flickId: flick.id,
+                store: flick.engagementStore,
+                type: "share"
+            )
+        }
+    }
+
+    func bumpCommentCount(for flickId: String) {
+        let baseId = flickId.components(separatedBy: "_loop_").first ?? flickId
+        applyEngagementDelta(flickId: baseId, commentDelta: 1)
+    }
+
+    func observeEngagement(for flick: NuclearFlick) {
+        #if canImport(FirebaseFirestore)
+        engagementListener?.remove()
+        let baseId = flick.id.components(separatedBy: "_loop_").first ?? flick.id
+        let docRef = Firestore.firestore()
+            .collection(flick.engagementStore.collectionName)
+            .document(baseId)
+        engagementListener = docRef.addSnapshotListener { [weak self] snapshot, error in
+            guard let self, let data = snapshot?.data() else { return }
+            if let error {
+                print("⚠️ [NuclearFlicks] Engagement listener: \(error.localizedDescription)")
+                return
+            }
+            self.mergeEngagementFromFirestore(
+                flickId: baseId,
+                viewCount: data["viewCount"] as? Int,
+                likeCount: data["likeCount"] as? Int,
+                commentCount: data["commentCount"] as? Int,
+                shareCount: data["shareCount"] as? Int
+            )
+        }
+        #endif
+    }
+
+    func preloadVideos(in visibleFlicks: [NuclearFlick], around index: Int, count: Int = 1) {
+        guard let range = FeedMath.preloadRange(
+            around: index,
+            before: 0,
+            after: max(0, count),
+            total: visibleFlicks.count
+        ) else { return }
+
+        for i in range {
+            if !preloadedIndices.contains(i) {
+                preloadedIndices.insert(i)
+                let flick = visibleFlicks[i]
+                Task { [weak self] in
+                    await self?.preloadVideo(flick: flick)
+                }
+            }
+        }
+    }
+
+    private func applyEngagementDelta(
+        flickId: String,
+        viewDelta: Int = 0,
+        likeDelta: Int = 0,
+        commentDelta: Int = 0,
+        shareDelta: Int = 0
+    ) {
+        let baseId = flickId.components(separatedBy: "_loop_").first ?? flickId
+        func patch(_ list: inout [NuclearFlick]) {
+            guard let idx = list.firstIndex(where: { $0.id == baseId || $0.id.hasPrefix("\(baseId)_loop_") }) else { return }
+            let flick = list[idx]
+            list[idx] = flick.withEngagementCounts(
+                viewCount: max(0, flick.viewCount + viewDelta),
+                likeCount: max(0, flick.likeCount + likeDelta),
+                commentCount: max(0, flick.commentCount + commentDelta),
+                shareCount: max(0, flick.shareCount + shareDelta)
+            )
+        }
+        patch(&flicks)
+        patch(&followingFeedFlicks)
+    }
+
+    private func mergeEngagementFromFirestore(
+        flickId: String,
+        viewCount: Int?,
+        likeCount: Int?,
+        commentCount: Int?,
+        shareCount: Int?
+    ) {
+        func patch(_ list: inout [NuclearFlick]) {
+            guard let idx = list.firstIndex(where: { $0.id == flickId || $0.id.hasPrefix("\(flickId)_loop_") }) else { return }
+            let flick = list[idx]
+            list[idx] = flick.withEngagementCounts(
+                viewCount: viewCount,
+                likeCount: likeCount,
+                commentCount: commentCount,
+                shareCount: shareCount
+            )
+        }
+        patch(&flicks)
+        patch(&followingFeedFlicks)
     }
     
     func removeUnavailableFlick(id: String) {
@@ -393,16 +555,15 @@ class NuclearFlicksViewModel: ObservableObject {
         for i in range {
             if !preloadedIndices.contains(i) {
                 preloadedIndices.insert(i)
-                Task {
-                    await preloadVideo(at: i)
+                let flick = flicks[i]
+                Task { [flick] in
+                    await preloadVideo(flick: flick)
                 }
             }
         }
     }
     
-    private func preloadVideo(at index: Int) async {
-        guard index < flicks.count else { return }
-        let flick = flicks[index]
+    private func preloadVideo(flick: NuclearFlick) async {
         guard isPlayableFlick(flick) else { return }
         
         if flick.contentSource != Video.ContentSource.youtube {
@@ -431,7 +592,7 @@ class NuclearFlicksViewModel: ObservableObject {
         // onFlickEngagementEvent Cloud Function aggregates it into the
         // server-authoritative viewCount. Clients no longer increment counters
         // directly, which closes the spoofing/inflation hole.
-        await recordFlickEvent(flickId: flick.id, type: "view")
+        await recordEngagementEvent(flickId: flick.id, store: flick.engagementStore, type: "view")
 
         // Track with RealtimeViewTracker
         if let userId = AppState.shared.currentUser?.id {
@@ -443,19 +604,25 @@ class NuclearFlicksViewModel: ObservableObject {
         guard duration > 0 else { return }
         // Watch time flows through the same event pipeline (no more writes to a
         // shared, world-writable analytics/watch_time doc).
-        await recordFlickEvent(flickId: flickId, type: "watch_time", extra: [
+        let store = flicks.first(where: { $0.id == flickId })?.engagementStore
+            ?? followingFeedFlicks.first(where: { $0.id == flickId })?.engagementStore
+            ?? .flicks
+        await recordEngagementEvent(flickId: flickId, store: store, type: "watch_time", extra: [
             "watchTime": Int(duration.rounded())
         ])
     }
 
-    /// 🔒 Records a userId-stamped engagement event in the flick's /events
-    /// subcollection. The onFlickEngagementEvent Cloud Function aggregates these
-    /// into server-authoritative counters, so clients never write counts directly.
+    /// 🔒 Records a userId-stamped engagement event. Cloud Functions aggregate into
+    /// server-authoritative counters on `flicks` or `videos` depending on `store`.
     @discardableResult
-    private func recordFlickEvent(flickId: String, type: String, extra: [String: Any] = [:]) async -> Bool {
+    func recordEngagementEvent(
+        flickId: String,
+        store: FlickEngagementStore,
+        type: String,
+        extra: [String: Any] = [:]
+    ) async -> Bool {
         #if canImport(FirebaseFirestore)
         guard let userId = AppState.shared.currentUser?.id else { return true }
-        // Duplicate/looped feed entries share one backing doc — strip the suffix.
         let baseId = flickId.components(separatedBy: "_loop_").first ?? flickId
         let sessionId = engagementSessionIDs[baseId] ?? UUID().uuidString
         engagementSessionIDs[baseId] = sessionId
@@ -468,7 +635,7 @@ class NuclearFlicksViewModel: ObservableObject {
         payload.merge(extra) { _, new in new }
         do {
             _ = try await Firestore.firestore()
-                .collection("flicks").document(baseId)
+                .collection(store.collectionName).document(baseId)
                 .collection("events").addDocument(data: payload)
             return true
         } catch {
@@ -511,11 +678,12 @@ class NuclearFlicksViewModel: ObservableObject {
             return nil
         }
         
+        let creatorId = data["creatorId"] as? String ?? "unknown"
         let creator = FlickCreator(
-            id: data["creatorId"] as? String ?? "unknown",
-            username: data["creatorUsername"] as? String ?? "creator",
-            displayName: data["creatorDisplayName"] as? String ?? "Creator",
-            profileImageURL: data["creatorProfileImage"] as? String ?? "",
+            id: creatorId,
+            username: LiveProfileIdentity.shared.username(for: creatorId, fallback: data["creatorUsername"] as? String ?? "creator"),
+            displayName: LiveProfileIdentity.shared.displayName(for: creatorId, fallback: data["creatorDisplayName"] as? String ?? "Creator"),
+            profileImageURL: LiveProfileIdentity.shared.imageURL(for: creatorId, fallback: data["creatorProfileImage"] as? String) ?? "",
             isVerified: data["creatorIsVerified"] as? Bool ?? false
         )
         
@@ -543,7 +711,8 @@ class NuclearFlicksViewModel: ObservableObject {
             tags: data["tags"] as? [String] ?? [],
             musicTrack: musicTrack,
             contentSource: (data["contentSource"] as? String).flatMap { Video.ContentSource(rawValue: $0) } ?? Video.ContentSource.userUploaded,
-            externalID: data["externalID"] as? String
+            externalID: data["externalID"] as? String,
+            engagementStore: .flicks
         )
         
         guard isPlayableFlick(flick) else { return nil }
@@ -576,10 +745,10 @@ class NuclearFlicksViewModel: ObservableObject {
                 title: "Amazing Flick #\(i) 🔥",
                 description: "This is an amazing short video! Check it out!",
                 duration: 30,
-                viewCount: Int.random(in: 10_000...1_000_000),
-                likeCount: Int.random(in: 1_000...100_000),
-                commentCount: Int.random(in: 100...10_000),
-                shareCount: Int.random(in: 50...5_000),
+                viewCount: 0,
+                likeCount: 0,
+                commentCount: 0,
+                shareCount: 0,
                 createdAt: Date(),
                 creator: demoCreator,
                 tags: ["trending", "viral", "fyp"],
@@ -589,9 +758,45 @@ class NuclearFlicksViewModel: ObservableObject {
                     albumArt: "https://picsum.photos/seed/music\(i)/300/300"
                 ),
                 contentSource: Video.ContentSource.userUploaded,
-                externalID: nil as String?
+                externalID: nil as String?,
+                engagementStore: .flicks
             )
         }
+    }
+
+    private func parseVideoDocumentAsFlick(_ doc: DocumentSnapshot) -> NuclearFlick? {
+        let data = doc.data() ?? [:]
+        guard let title = data["title"] as? String,
+              let videoURL = data["videoUrl"] as? String ?? data["videoURL"] as? String else { return nil }
+        let creatorId = data["creatorId"] as? String ?? data["userId"] as? String ?? "unknown"
+        let creator = FlickCreator(
+            id: creatorId,
+            username: LiveProfileIdentity.shared.username(for: creatorId, fallback: data["username"] as? String ?? "creator"),
+            displayName: LiveProfileIdentity.shared.displayName(for: creatorId, fallback: data["displayName"] as? String ?? "Creator"),
+            profileImageURL: LiveProfileIdentity.shared.imageURL(for: creatorId, fallback: data["profileImageURL"] as? String) ?? "",
+            isVerified: data["isVerified"] as? Bool ?? false
+        )
+        let flick = NuclearFlick(
+            id: doc.documentID,
+            videoURL: videoURL,
+            thumbnailURL: data["thumbnailURL"] as? String ?? data["thumbnailUrl"] as? String ?? "",
+            title: title,
+            description: data["description"] as? String ?? "",
+            duration: data["duration"] as? TimeInterval ?? 30,
+            viewCount: data["viewCount"] as? Int ?? 0,
+            likeCount: data["likeCount"] as? Int ?? 0,
+            commentCount: data["commentCount"] as? Int ?? 0,
+            shareCount: data["shareCount"] as? Int ?? 0,
+            createdAt: (data["createdAt"] as? Timestamp)?.dateValue() ?? Date(),
+            creator: creator,
+            tags: data["tags"] as? [String] ?? [],
+            musicTrack: nil,
+            contentSource: (data["contentSource"] as? String).flatMap { Video.ContentSource(rawValue: $0) } ?? .userUploaded,
+            externalID: data["externalID"] as? String,
+            engagementStore: .videos
+        )
+        guard isPlayableFlick(flick) else { return nil }
+        return flick
     }
 
     private func fetchFlicks(for videoIds: [String]) async -> [NuclearFlick] {
@@ -812,9 +1017,9 @@ class NuclearFlicksViewModel: ObservableObject {
     private func videoToFlick(_ video: Video) -> NuclearFlick {
         let creator = FlickCreator(
             id: video.creator.id,
-            username: video.creator.username,
-            displayName: video.creator.displayName,
-            profileImageURL: video.creator.profileImageURL ?? "https://i.pravatar.cc/200?u=\(video.id)",
+            username: LiveProfileIdentity.shared.username(for: video.creator.id, fallback: video.creator.username),
+            displayName: LiveProfileIdentity.shared.displayName(for: video.creator.id, fallback: video.creator.displayName),
+            profileImageURL: LiveProfileIdentity.shared.imageURL(for: video.creator.id, fallback: video.creator.profileImageURL) ?? "https://i.pravatar.cc/200?u=\(video.id)",
             isVerified: video.creator.isVerified
         )
         return NuclearFlick(
@@ -827,17 +1032,18 @@ class NuclearFlicksViewModel: ObservableObject {
             viewCount: video.viewCount,
             likeCount: video.likeCount,
             commentCount: video.commentCount,
-            shareCount: max(1, video.viewCount / 1000),
+            shareCount: 0,
             createdAt: video.createdAt,
             creator: creator,
             tags: video.tags.isEmpty ? ["free", "watch"] : video.tags,
             musicTrack: FlickMusicTrack(
                 title: "Original Audio",
                 artist: video.creator.displayName,
-                albumArt: video.creator.profileImageURL ?? "https://picsum.photos/seed/\(video.id)/300/300"
+                albumArt: video.creator.profileImageURL ?? "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
             ),
             contentSource: video.contentSource ?? .userUploaded,
-            externalID: video.externalID
+            externalID: video.externalID,
+            engagementStore: .videos
         )
     }
 }

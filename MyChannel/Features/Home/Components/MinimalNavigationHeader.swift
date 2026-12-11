@@ -9,7 +9,7 @@ import SwiftUI
 
 // MARK: - Minimal Navigation Header
 struct MinimalNavigationHeader: View {
-    let scrollOffset: CGFloat
+    @ObservedObject var chrome: HomeChromeOffset
     let onSearchTap: () -> Void
     let onProfileTap: () -> Void
 
@@ -21,7 +21,7 @@ struct MinimalNavigationHeader: View {
     }
 
     var body: some View {
-        let showBackground = scrollOffset > 50
+        let showBackground = chrome.showsBarBackground
         VStack(spacing: 0) {
             HStack {
                 HStack(spacing: 12) {
@@ -188,7 +188,7 @@ struct NotificationsBellButton: View {
 
 #Preview {
     MinimalNavigationHeader(
-        scrollOffset: 0,
+        chrome: HomeChromeOffset(),
         onSearchTap: {},
         onProfileTap: {}
     )

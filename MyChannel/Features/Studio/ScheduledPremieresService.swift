@@ -86,23 +86,6 @@ final class ScheduledPremieresService: ObservableObject {
                 }
             }
         #endif
-        
-        // Mock fallback
-        if premieres.isEmpty {
-            premieres = [
-                ScheduledPremiere(
-                    id: "premiere1",
-                    videoId: "video1",
-                    title: "Upcoming Music Video Premiere",
-                    thumbnailURL: "https://picsum.photos/400/225?random=1",
-                    scheduledAt: Date().addingTimeInterval(3600),
-                    creatorId: creatorId,
-                    status: .scheduled,
-                    viewerCount: nil,
-                    chatEnabled: true
-                )
-            ]
-        }
     }
     
     func updatePremiereStatus(premiereId: String, status: ScheduledPremiere.PremiereStatus, viewerCount: Int? = nil) async {

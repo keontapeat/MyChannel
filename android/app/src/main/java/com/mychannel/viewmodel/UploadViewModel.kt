@@ -58,10 +58,11 @@ data class UploadUiState(
     val title: String = "",
     val description: String = "",
     val tags: String = "",
-    val category: String = "",
+    val category: String = "entertainment",
     val privacy: String = UploadWorker.PRIVACY_PUBLIC,
     val ageRestricted: Boolean = false,
     val madeForKids: Boolean = false,
+    val commentsEnabled: Boolean = true,
     val isPremiere: Boolean = false,
     val scheduledAtMs: Long = 0L   // 0 = not scheduled
 ) {
@@ -120,6 +121,7 @@ class UploadViewModel @Inject constructor(
     fun updatePrivacy(value: String) = _uiState.update { it.copy(privacy = value) }
     fun updateAgeRestricted(value: Boolean) = _uiState.update { it.copy(ageRestricted = value, madeForKids = if (value) false else it.madeForKids) }
     fun updateMadeForKids(value: Boolean) = _uiState.update { it.copy(madeForKids = value, ageRestricted = if (value) false else it.ageRestricted) }
+    fun updateCommentsEnabled(value: Boolean) = _uiState.update { it.copy(commentsEnabled = value) }
     fun updateIsPremiere(value: Boolean) = _uiState.update { it.copy(isPremiere = value) }
     fun updateScheduledAt(ms: Long) = _uiState.update { it.copy(scheduledAtMs = ms) }
 
@@ -139,6 +141,22 @@ class UploadViewModel @Inject constructor(
             _uiState.update { it.copy(status = UploadStatus.Error("Add a title before uploading.")) }
             return
         }
+        if (state.title.trim().length > 100) {
+            _uiState.update { it.copy(status = UploadStatus.Error("Titles can be up to 100 characters.")) }
+            return
+        }
+        if (state.durationSeconds > 12 * 60 * 60) {
+            _uiState.update { it.copy(status = UploadStatus.Error("Video is too long (max 12 hours).")) }
+            return
+        }
+        if (state.scheduledAtMs > 0 && state.scheduledAtMs <= System.currentTimeMillis()) {
+            _uiState.update { it.copy(status = UploadStatus.Error("Choose a future publish time.")) }
+            return
+        }
+        if (state.isPremiere && state.scheduledAtMs <= System.currentTimeMillis()) {
+            _uiState.update { it.copy(status = UploadStatus.Error("Choose a future premiere time.")) }
+            return
+        }
 
         val inputData = workDataOf(
             UploadWorker.KEY_VIDEO_URI to videoUri,
@@ -151,6 +169,7 @@ class UploadViewModel @Inject constructor(
             UploadWorker.KEY_DURATION_SECONDS to state.durationSeconds,
             "ageRestricted" to state.ageRestricted,
             "madeForKids" to state.madeForKids,
+            "commentsEnabled" to state.commentsEnabled,
             "isPremiere" to state.isPremiere,
             "scheduledAtMs" to state.scheduledAtMs
         )

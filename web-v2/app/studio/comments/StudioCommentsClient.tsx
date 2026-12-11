@@ -27,6 +27,7 @@ interface StudioComment {
   createdAt: Date;
   isPinned: boolean;
   isHeld: boolean;
+  moderationStatus?: string;
 }
 
 function timeAgo(d: Date) {
@@ -45,8 +46,15 @@ export default function StudioCommentsClient() {
   const [replyingTo, setReplyingTo] = useState<string | null>(null);
   const [replyText, setReplyText] = useState('');
 
+  const [uid, setUid] = useState<string | null>(auth?.currentUser?.uid ?? null);
+  const [actionError, setActionError] = useState('');
+
   useEffect(() => {
-    const uid = auth?.currentUser?.uid;
+    const unsub = auth?.onAuthStateChanged?.((u) => setUid(u?.uid ?? null));
+    return () => { if (typeof unsub === 'function') unsub(); };
+  }, []);
+
+  useEffect(() => {
     if (!uid) { setLoading(false); return; }
     let cancelled = false;
 
@@ -89,7 +97,8 @@ export default function StudioCommentsClient() {
                 likeCount: d.likeCount ?? 0,
                 createdAt: d.createdAt?.toDate?.() ?? new Date(),
                 isPinned: d.isPinned ?? false,
-                isHeld: false,
+                isHeld: d.moderationStatus === 'held',
+                moderationStatus: d.moderationStatus ?? 'published',
               });
             });
           } catch { /* skip */ }
@@ -106,7 +115,7 @@ export default function StudioCommentsClient() {
 
     load();
     return () => { cancelled = true; };
-  }, []);
+  }, [uid]);
 
   const handleDelete = async (c: StudioComment) => {
     try {
@@ -141,16 +150,24 @@ export default function StudioCommentsClient() {
         likeCount: 0,
         replyCount: 0,
         isPinned: false,
+        creatorHearted: false,
       });
       setReplyText('');
       setReplyingTo(null);
-    } catch (e) { console.error(e); }
+    } catch (e) {
+      console.error(e);
+      setActionError('Reply was not saved. Sign in and try again.');
+    }
   };
 
   const filtered = comments.filter((c) => {
     const matchSearch = c.text.toLowerCase().includes(search.toLowerCase()) ||
                         c.displayName.toLowerCase().includes(search.toLowerCase());
-    const matchFilter = filter === 'all' || (filter === 'published' && !c.isHeld);
+    const status = c.moderationStatus ?? 'published';
+    const matchFilter = filter === 'all'
+      || (filter === 'published' && status === 'published')
+      || (filter === 'held' && status === 'held')
+      || (filter === 'likely_spam' && status === 'spam');
     return matchSearch && matchFilter;
   });
 
@@ -167,7 +184,7 @@ export default function StudioCommentsClient() {
             <MessageSquare size={20} className="text-yellow-500" />
             <div className="flex-1">
               <h1 className="text-[17px] font-bold text-[rgb(var(--color-text-primary))] leading-none">Comments</h1>
-              <p className="text-[11px] text-[rgb(var(--color-text-secondary))]">{comments.length} total</p>
+              <p className="text-[11px] text-[rgb(var(--color-text-secondary))]">{actionError || `${comments.length} total`}</p>
             </div>
           </div>
 

@@ -13,7 +13,8 @@ struct VideoDetailView: View {
         case blocked(String)
     }
 
-    let video: Video
+    /// Mutable so Up Next can swap in-place (YouTube parity) without stacking covers.
+    @State var video: Video
     @Environment(\.dismiss) var dismiss
     @Environment(\.scenePhase) var scenePhase
     @Environment(\.accessibilityReduceMotion) var reduceMotion
@@ -38,9 +39,34 @@ struct VideoDetailView: View {
     @ObservedObject var viewTracker = RealtimeViewTracker.shared
 
     var isYouTube: Bool { video.contentSource == .youtube && video.externalID != nil }
+
+    /// Prefer the authorized manifest URL for downloads (metadata `videoURL` is often empty).
+    var downloadSourceVideo: Video {
+        if let playable = effectivePlayableVideo {
+            let url = playable.videoURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !url.isEmpty, !url.hasPrefix("file:") {
+                return playable
+            }
+        }
+        return video
+    }
+
+    var canOfferOfflineDownload: Bool {
+        let url = downloadSourceVideo.videoURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !url.isEmpty, !url.hasPrefix("file:") else { return false }
+        // Already downloaded — keep the action so Play Offline / Delete stays reachable.
+        if OfflineDownloadService.shared.isVideoAvailableOffline(video.id) {
+            return true
+        }
+        if effectivePlaybackSession?.capabilities.supportsOfflineDownload == true {
+            return true
+        }
+        // When IAPs are not live, still allow download once we have a playable URL.
+        return !AppConfig.Features.enableSubscriptions
+    }
     
     init(video: Video) {
-        self.video = video
+        _video = State(initialValue: video)
         let globalPlayer = GlobalVideoPlayerManager.shared
         let initialManager: VideoPlayerManager
         if globalPlayer.currentVideo?.id == video.id,
@@ -52,6 +78,11 @@ struct VideoDetailView: View {
         }
         _playerManager = StateObject(wrappedValue: initialManager)
         _currentViewCount = State(initialValue: video.viewCount)
+        // Direct files paint the player on the first frame. The authorizing
+        // gate is only for videos that still need a playback session.
+        if video.isMembersOnly != true, SafePlaybackURL.media(video.videoURL) != nil {
+            _playbackAuthorization = State(initialValue: .allowed)
+        }
     }
 
     // MARK: - Player States
@@ -90,7 +121,6 @@ struct VideoDetailView: View {
     @State var autoplayEnabled = true
     @State var upNextCountdownTask: Task<Void, Never>? = nil
     @State var showingUpNextList = false
-    @State var videoToPresent: Video? = nil
     @State var showingSubtitlePicker = false
     @State var isScrubbing = false
     @State var scrubPreviewImage: UIImage? = nil
@@ -117,9 +147,11 @@ struct VideoDetailView: View {
     @State var showingVideoCards = false
     @State var currentVideoCard: VideoCard? = nil
     @State var showingPlaylist = false
+    @State var endScreenPlaylist: Playlist?
     @State var currentPlaylistIndex = 0
     @State var showingMiniPlayer = false
     @State var userExplicitlyClosed = false  // 🔥 YOUTUBE PARITY: Track explicit close vs swipe dismiss
+    @State var handedOffToSystemPiP = false
     @State var watchProgress: Double = 0.0
     @State var hasWatchedThreshold = false
     // 🔥 PERF: Track which playback quartiles (1–4) have already been reported so
@@ -199,34 +231,21 @@ struct VideoDetailView: View {
     /// True while the user's finger is actively driving the expand gesture
     @State var isExpandingPlayer: Bool = false
 
-    var body: some View {
+    /// Comments, chapters, share, settings, and the other sheets. Built only
+    /// after the player is on screen so the first frame stays small enough to paint.
+    @inline(never)
+    private var detailSheets: some View {
         tertiaryOverlays
             .sheet(isPresented: $showingTranscript) {
-            VideoTranscriptSheet(video: video)
-                .presentationDetents([.medium, .large])
-        }
-        .sheet(isPresented: $showingVideoInfo) {
-            VideoInfoSheet(video: video)
-                .presentationDetents([.medium])
-        }
-        .sheet(isPresented: $showingCreatorProfile) {
-            CreatorProfileSheet(creator: selectedCreatorProfile ?? video.creator)
-                .presentationDetents([.large])
-                .background(
-                    UIKitSheetConfigurator(
-                        configuration: UIKitSheetConfiguration(
-                            detents: [.large()],
-                            largestUndimmedDetentIdentifier: .large,
-                            prefersGrabberVisible: true,
-                            prefersScrollingExpandsWhenScrolledToEdge: false,
-                            preferredCornerRadius: 28
-                        )
-                    )
-                )
-        }
-        .sheet(isPresented: Binding(get: { selectedHashtag != nil }, set: { if !$0 { selectedHashtag = nil } })) {
-            if let hashtag = selectedHashtag {
-                HashtagSearchSheet(hashtag: hashtag)
+                VideoTranscriptSheet(video: video)
+                    .presentationDetents([.medium, .large])
+            }
+            .sheet(isPresented: $showingVideoInfo) {
+                VideoInfoSheet(video: video)
+                    .presentationDetents([.medium])
+            }
+            .sheet(isPresented: $showingCreatorProfile) {
+                CreatorProfileSheet(creator: selectedCreatorProfile ?? video.creator)
                     .presentationDetents([.large])
                     .background(
                         UIKitSheetConfigurator(
@@ -240,7 +259,48 @@ struct VideoDetailView: View {
                         )
                     )
             }
-        }
+            .sheet(isPresented: Binding(get: { selectedHashtag != nil }, set: { if !$0 { selectedHashtag = nil } })) {
+                if let hashtag = selectedHashtag {
+                    HashtagSearchSheet(hashtag: hashtag)
+                        .presentationDetents([.large])
+                        .background(
+                            UIKitSheetConfigurator(
+                                configuration: UIKitSheetConfiguration(
+                                    detents: [.large()],
+                                    largestUndimmedDetentIdentifier: .large,
+                                    prefersGrabberVisible: true,
+                                    prefersScrollingExpandsWhenScrolledToEdge: false,
+                                    preferredCornerRadius: 28
+                                )
+                            )
+                        )
+                }
+            }
+            .sheet(item: $endScreenPlaylist) { playlist in
+                NavigationStack {
+                    PlaylistDetailView(playlist: playlist)
+                }
+            }
+            .sheet(isPresented: $showingMembershipSheet) {
+                ChannelMembershipView(
+                    channelId: video.creatorId,
+                    channelName: LiveProfileIdentity.shared.displayName(for: video.creator.id, fallback: video.creator.displayName),
+                    channelAvatarURL: LiveProfileIdentity.shared.imageURL(for: video.creator.id, fallback: video.creator.profileImageURL)
+                )
+                .presentationDetents([.medium, .large])
+            }
+    }
+
+    @inline(never)
+    var body: some View {
+        mainContent
+            .statusBarHidden(false)
+            .simultaneousGesture(minimizeDragGesture)
+            .background {
+                if isViewAppeared {
+                    detailSheets
+                }
+            }
         .overlay(alignment: .topTrailing) {
             // Video Cards Overlay (YouTube-style)
             if showingVideoCards, let card = currentVideoCard {
@@ -276,6 +336,7 @@ struct VideoDetailView: View {
                 // 🔥 YOUTUBE PARITY: ALWAYS stop PiP when opening VideoDetailView
                 // YouTube never shows PiP and fullscreen at the same time
                 if isPiPActive {
+                    PiPPlayerManager.shared.prepareForFullscreenRestore()
                     PiPPlayerManager.shared.stopPiP()
                     NativePiPController.shared.stopPiP()
                 }
@@ -360,8 +421,10 @@ struct VideoDetailView: View {
             // 🔥 YOUTUBE PARITY: If user explicitly closed (X button), don't start PiP
             guard !userExplicitlyClosed else { return }
             
-            // If native PiP is already active (chevron button started it), nothing to do
-            let nativePiPActive = PiPPlayerManager.shared.pipController?.isPictureInPictureActive == true
+            // System Picture in Picture already owns this player. Don't also open the in-app card.
+            let nativePiPActive = handedOffToSystemPiP
+                || globalPlayer.usesSystemPictureInPicture
+                || PiPPlayerManager.shared.pipController?.isPictureInPictureActive == true
                 || NativePiPController.shared.isActive
             guard !nativePiPActive else { return }
             
@@ -520,14 +583,6 @@ struct VideoDetailView: View {
                     }
                 }
             }
-        }
-        .sheet(isPresented: $showingMembershipSheet) {
-            ChannelMembershipView(
-                channelId: video.creatorId,
-                channelName: video.creator.displayName,
-                channelAvatarURL: video.creator.profileImageURL
-            )
-            .presentationDetents([.medium, .large])
         }
         .onChange(of: showingMembershipSheet) { isPresented in
             // Re-check membership after the sheet closes in case the user joined.

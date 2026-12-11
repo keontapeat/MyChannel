@@ -50,20 +50,21 @@ final class StudioAnalyticsService: ObservableObject {
             
             if let videoData = videoDoc.data() {
                 actualViews = (videoData["viewCount"] as? Int) ?? 0
-                actualImpressions = (videoData["impressions"] as? Int) ?? (actualViews * 3) // Estimate if not tracked
+                actualImpressions = (videoData["impressions"] as? Int) ?? 0
                 print("✅ [StudioAnalyticsService] Got real views from video: \(actualViews)")
             }
             
-            // Try to get detailed analytics
-            let analyticsDoc = try await db.collection("video_analytics").document(videoId).getDocument()
-            if let data = analyticsDoc.data() {
+            // The parent video_analytics doc is not granted by rules. A denied
+            // read must not throw away the view count already loaded.
+            let analyticsDoc = try? await db.collection("video_analytics").document(videoId).getDocument()
+            if let analyticsDoc, let data = analyticsDoc.data() {
                 // Use real views from video document, supplemented by analytics data
                 let analytics = StudioVideoAnalytics(
                     id: analyticsDoc.documentID,
                     videoId: videoId,
                     impressions: (data["impressions"] as? Int) ?? actualImpressions,
                     views: actualViews, // 🔥 Always use actual view count from video
-                    ctr: (data["ctr"] as? Double) ?? (actualViews > 0 ? Double(actualViews) / Double(max(actualImpressions, 1)) : 0.05),
+                    ctr: (data["ctr"] as? Double) ?? (actualImpressions > 0 ? Double(actualViews) / Double(actualImpressions) : 0),
                     avgViewDuration: (data["avgViewDuration"] as? TimeInterval) ?? 0,
                     avgViewDurationPercent: (data["avgViewDurationPercent"] as? Double) ?? 0.0,
                     rpm: (data["rpm"] as? Double) ?? 0.0,
@@ -81,12 +82,12 @@ final class StudioAnalyticsService: ObservableObject {
                     videoId: videoId,
                     impressions: actualImpressions,
                     views: actualViews,
-                    ctr: Double(actualViews) / Double(max(actualImpressions, 1)),
+                    ctr: actualImpressions > 0 ? Double(actualViews) / Double(actualImpressions) : 0,
                     avgViewDuration: 0,
                     avgViewDurationPercent: 0.0,
                     rpm: 0.0,
-                    retentionCurve: generateMockRetentionCurve(),
-                    trafficSources: ["Direct": actualViews],
+                    retentionCurve: [],
+                    trafficSources: [:],
                     demographics: StudioVideoAnalytics.Demographics(
                         ageGroups: [:],
                         genders: [:],
@@ -126,7 +127,7 @@ final class StudioAnalyticsService: ObservableObject {
     }
 
     private func parseRetentionCurve(_ data: Any?) -> [StudioVideoAnalytics.RetentionPoint] {
-        guard let array = data as? [[String: Any]] else { return generateMockRetentionCurve() }
+        guard let array = data as? [[String: Any]] else { return [] }
         return array.compactMap { dict in
             guard let timePercent = dict["timePercent"] as? Double,
                   let retentionPercent = dict["retentionPercent"] as? Double else { return nil }
@@ -146,15 +147,6 @@ final class StudioAnalyticsService: ObservableObject {
         )
     }
     
-    private func generateMockRetentionCurve() -> [StudioVideoAnalytics.RetentionPoint] {
-        var points: [StudioVideoAnalytics.RetentionPoint] = []
-        for i in stride(from: 0, through: 100, by: 5) {
-            let timePercent = Double(i) / 100.0
-            let retention = max(0.1, 1.0 - timePercent * 0.6 - Double.random(in: 0...0.2))
-            points.append(StudioVideoAnalytics.RetentionPoint(timePercent: timePercent, retentionPercent: retention))
-        }
-        return points
-    }
 }
 
 enum DateRange: String, CaseIterable {

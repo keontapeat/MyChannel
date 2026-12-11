@@ -33,7 +33,9 @@ final class AutoCaptionEngine: ObservableObject {
         }
         
         recognitionRequest = SFSpeechAudioBufferRecognitionRequest()
-        guard let request = recognitionRequest else { fatalError("Unable to create request") }
+        guard let request = recognitionRequest else {
+            throw CaptionError.recognizerUnavailable
+        }
         request.shouldReportPartialResults = true
         
         // Use Apple's on-device processing if available

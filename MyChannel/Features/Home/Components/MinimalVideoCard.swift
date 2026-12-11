@@ -75,6 +75,7 @@ struct MinimalVideoCard: View {
                     }
                 }
                 .thumbnailCrop(width: resolvedWidth, height: resolvedHeight, cornerRadius: 12)
+                .youtubeDownloadBadge(videoId: video.id)
                 .overlay(
                     VStack {
                         Spacer()
@@ -103,10 +104,9 @@ struct MinimalVideoCard: View {
                         .lineLimit(2)
                         .frame(height: 36, alignment: .top)
 
-                    Text(video.creator.displayName)
+                    LiveCreatorName(creatorId: video.creator.id, fallback: video.creator.displayName)
                         .font(.system(size: 12))
                         .foregroundColor(.secondary)
-                        .lineLimit(1)
 
                     Text("\(video.formattedViewCount) views")
                         .font(.system(size: 11))
@@ -116,6 +116,7 @@ struct MinimalVideoCard: View {
             }
         }
         .buttonStyle(PressableScaleStyle(scale: 0.96))
+        .youtubeDownloadMenu(for: video)
     }
 }
 

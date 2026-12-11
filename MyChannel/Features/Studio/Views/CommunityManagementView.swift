@@ -48,9 +48,9 @@ struct CommunityManagementView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Recent Comments")
                 .font(.system(size: 20, weight: .semibold))
-            ForEach(0..<5, id: \.self) { _ in
-                CommentRow()
-            }
+            Text("No comments on your videos yet. New comments show in Community.")
+                .font(.system(size: 14))
+                .foregroundColor(.secondary)
         }
     }
     

@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { ChevronLeft, Globe, Loader2 } from 'lucide-react';
 import Link from 'next/link';
-import { collection, query, orderBy, limit, getDocs } from 'firebase/firestore';
+import { collection, query, where, limit, getDocs } from 'firebase/firestore';
 import { db, auth } from '@/lib/firebase/config';
 
 interface TranslationJob {
@@ -19,20 +19,52 @@ interface TranslationJob {
 export default function TranslationsPageClient() {
   const [jobs, setJobs] = useState<TranslationJob[]>([]);
   const [loading, setLoading] = useState(true);
-  const uid = auth?.currentUser?.uid;
 
   useEffect(() => {
-    if (!uid) { setLoading(false); return; }
-    (async () => {
+    let cancelled = false;
+    const unsub = auth?.onAuthStateChanged?.(async (user) => {
+      if (!user) {
+        if (!cancelled) {
+          setJobs([]);
+          setLoading(false);
+        }
+        return;
+      }
       try {
-        const snap = await getDocs(query(
-          collection(db, 'creators', uid, 'translations'),
-          orderBy('createdAt', 'desc'), limit(50)
+        const videos = await getDocs(query(
+          collection(db, 'videos'),
+          where('creatorId', '==', user.uid),
+          limit(30)
         ));
-        setJobs(snap.docs.map((d) => ({ id: d.id, ...d.data() } as TranslationJob)));
-      } finally { setLoading(false); }
-    })();
-  }, [uid]);
+        const loaded: TranslationJob[] = [];
+        for (const video of videos.docs) {
+          const captions = await getDocs(collection(db, 'videos', video.id, 'captions'));
+          const title = (video.data().title as string) || 'Untitled';
+          for (const caption of captions.docs) {
+            loaded.push({
+              id: `${video.id}_${caption.id}`,
+              videoTitle: title,
+              sourceLanguage: 'original',
+              targetLanguage: caption.id,
+              type: 'captions',
+              status: 'published',
+              progress: 100,
+            });
+          }
+        }
+        if (!cancelled) setJobs(loaded);
+      } catch {
+        if (!cancelled) setJobs([]);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    });
+    if (!unsub) setLoading(false);
+    return () => {
+      cancelled = true;
+      if (typeof unsub === 'function') unsub();
+    };
+  }, []);
 
   return (
     <div className="min-h-screen bg-[rgb(var(--color-background))] pt-14">
@@ -53,7 +85,7 @@ export default function TranslationsPageClient() {
           <div className="text-center py-20">
             <Globe size={44} className="mx-auto mb-3 text-[rgb(var(--color-primary))]" />
             <p className="text-[15px] font-semibold text-[rgb(var(--color-text-primary))]">No translation jobs</p>
-            <p className="text-[13px] text-[rgb(var(--color-text-secondary))]">Translate your videos to reach a global audience</p>
+            <p className="text-[13px] text-[rgb(var(--color-text-secondary))]">Caption tracks you publish on a video show up here</p>
           </div>
         ) : (
           <div className="space-y-3">

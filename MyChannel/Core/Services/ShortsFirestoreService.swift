@@ -203,10 +203,10 @@ final class ShortsFirestoreService: ObservableObject {
 
     /// Records a share fact. Views, watch time, reactions, and comments use their
     /// dedicated canonical paths and must not be represented by arbitrary events.
-    func recordShare(flickId: String) async throws {
+    func recordShare(flickId: String, engagementStore: FlickEngagementStore = .flicks) async throws {
         #if canImport(FirebaseFirestore)
         guard let userId = AuthenticationManager.shared.currentUser?.id else { return }
-        try await db.collection("flicks").document(flickId)
+        try await db.collection(engagementStore.collectionName).document(flickId)
             .collection("events").document()
             .setData([
                 "type": "share",

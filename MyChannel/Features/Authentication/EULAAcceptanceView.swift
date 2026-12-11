@@ -126,6 +126,8 @@ struct EULAAcceptanceView: View {
                         .background(AppTheme.Colors.primary)
                         .cornerRadius(14)
                 }
+                .accessibilityLabel("Agree and continue to MyChannel")
+                .accessibilityHint("Accepts the Terms of Service and Privacy Policy")
                 .padding(.horizontal, 24)
 
                 Text("By tapping \"Agree & Continue\" you accept our Terms of Service and Privacy Policy.")

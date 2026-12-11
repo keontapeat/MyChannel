@@ -187,7 +187,7 @@ struct AIRecommendedVideoCard: View {
                 
                 // Creator + views
                 HStack(spacing: 4) {
-                    Text(video.creator.displayName)
+                    LiveCreatorName(creatorId: video.creator.id, fallback: video.creator.displayName)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(AppTheme.Colors.textSecondary)
                     

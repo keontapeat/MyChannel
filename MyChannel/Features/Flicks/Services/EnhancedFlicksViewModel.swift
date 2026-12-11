@@ -237,7 +237,8 @@ class EnhancedFlicksViewModel: ObservableObject {
                 tags: flick.tags,
                 musicTrack: flick.musicTrack,
                 contentSource: flick.contentSource,
-                externalID: flick.externalID
+                externalID: flick.externalID,
+                engagementStore: flick.engagementStore
             )
             flicks[index] = updatedFlick
         }

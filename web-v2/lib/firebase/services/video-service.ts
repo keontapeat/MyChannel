@@ -16,7 +16,8 @@ import {
   DocumentData,
   Timestamp
 } from 'firebase/firestore';
-import { firestore, getAppCheckHeaders } from '../config';
+import { auth, firestore, getAppCheckHeaders } from '../config';
+import { assignedThumbnail, recordThumbnailImpression } from '@/lib/thumbnail-experiment';
 
 // Video interface matching iOS app
 export interface Video {
@@ -81,6 +82,26 @@ class VideoService {
     return VideoService.instance;
   }
 
+  private experimentThumbnail(
+    videoId: string,
+    creatorId: string,
+    primary: string,
+    variantB: unknown
+  ): string {
+    const variant = typeof variantB === 'string' ? variantB : '';
+    const chosen = assignedThumbnail(
+      videoId,
+      creatorId,
+      primary,
+      variant,
+      auth?.currentUser?.uid ?? null
+    );
+    if (chosen.variant) {
+      void recordThumbnailImpression(videoId, chosen.variant);
+    }
+    return chosen.url;
+  }
+
   // Convert Firestore document to Video
   private docToVideo(doc: QueryDocumentSnapshot<DocumentData>): Video {
     const data = doc.data();
@@ -88,7 +109,12 @@ class VideoService {
       id: doc.id,
       title: data.title || 'Untitled',
       description: data.description || '',
-      thumbnailURL: data.thumbnailURL || data.thumbnail || '',
+      thumbnailURL: this.experimentThumbnail(
+        doc.id,
+        data.creatorId || data.userId || '',
+        data.thumbnailURL || data.thumbnailUrl || data.thumbnail || '',
+        data.thumbnailVariantB
+      ),
       videoURL: data.videoURL || data.url || '',
       duration: data.duration || 0,
       viewCount: data.viewCount || data.views || 0,
@@ -366,7 +392,12 @@ class VideoService {
       id: item.id,
       title: item.title || 'Untitled',
       description: item.description || '',
-      thumbnailURL: item.thumbnailURL || '',
+      thumbnailURL: this.experimentThumbnail(
+        item.id,
+        item.creatorId || '',
+        item.thumbnailURL || item.thumbnailUrl || '',
+        item.thumbnailVariantB
+      ),
       videoURL: '', // Not needed for search-result cards; fetched on watch page.
       duration: item.duration || 0,
       viewCount: item.viewCount || 0,

@@ -9,6 +9,7 @@ struct RevenueCard: View {
     let change: Double
     let icon: String
     let color: Color
+    var showChange: Bool = true
     
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -25,14 +26,16 @@ struct RevenueCard: View {
                 .font(.title2)
                 .fontWeight(.bold)
             
-            HStack {
-                Image(systemName: change >= 0 ? "arrow.up" : "arrow.down")
-                    .foregroundColor(change >= 0 ? .green : .red)
-                Text("\(String(format: "%.1f", abs(change)))%")
-                    .foregroundColor(change >= 0 ? .green : .red)
-                Text("vs last month")
-                    .foregroundColor(.secondary)
-                    .font(.caption)
+            if showChange {
+                HStack {
+                    Image(systemName: change >= 0 ? "arrow.up" : "arrow.down")
+                        .foregroundColor(change >= 0 ? .green : .red)
+                    Text("\(String(format: "%.1f", abs(change)))%")
+                        .foregroundColor(change >= 0 ? .green : .red)
+                    Text("vs last month")
+                        .foregroundColor(.secondary)
+                        .font(.caption)
+                }
             }
         }
         .padding()
@@ -53,8 +56,19 @@ struct AdSettings: Equatable {
     var personalizedAds: Bool = true
     
     static func load() -> AdSettings {
-        // Load from UserDefaults or backend
-        return AdSettings()
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: "ads_enabled") != nil else { return AdSettings() }
+        var settings = AdSettings()
+        settings.adsEnabled = defaults.bool(forKey: "ads_enabled")
+        settings.prerollEnabled = defaults.bool(forKey: "preroll_enabled")
+        settings.midrollEnabled = defaults.bool(forKey: "midroll_enabled")
+        settings.postrollEnabled = defaults.bool(forKey: "postroll_enabled")
+        settings.skippableAds = defaults.bool(forKey: "skippable_ads")
+        settings.personalizedAds = defaults.bool(forKey: "personalized_ads")
+        if let raw = defaults.string(forKey: "ad_frequency"), let frequency = AdFrequency(rawValue: raw) {
+            settings.adFrequency = frequency
+        }
+        return settings
     }
     
     func save() {
@@ -65,6 +79,7 @@ struct AdSettings: Equatable {
         UserDefaults.standard.set(postrollEnabled, forKey: "postroll_enabled")
         UserDefaults.standard.set(skippableAds, forKey: "skippable_ads")
         UserDefaults.standard.set(personalizedAds, forKey: "personalized_ads")
+        UserDefaults.standard.set(adFrequency.rawValue, forKey: "ad_frequency")
     }
 }
 

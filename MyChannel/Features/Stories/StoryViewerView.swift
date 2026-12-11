@@ -445,6 +445,10 @@ struct StoryViewerView: View {
             }
         } catch {
             print("🚨 [StoryViewerView] Failed to delete story: \(error.localizedDescription)")
+            NotificationCenter.default.post(
+                name: NSNotification.Name("ShowToast"),
+                object: "Couldn't delete story. Please try again."
+            )
         }
     }
 
@@ -457,6 +461,10 @@ struct StoryViewerView: View {
             }
         } catch {
             print("🚨 [StoryViewerView] Failed to archive story: \(error.localizedDescription)")
+            NotificationCenter.default.post(
+                name: NSNotification.Name("ShowToast"),
+                object: "Couldn't archive story. Please try again."
+            )
         }
     }
 

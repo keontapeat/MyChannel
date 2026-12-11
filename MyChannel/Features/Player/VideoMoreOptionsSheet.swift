@@ -161,6 +161,16 @@ struct VideoMoreOptionsSheet: View {
             }
 
             Button(action: {
+                Task { await downloadThisVideo() }
+                feedback()
+            }) {
+                HStack {
+                    Label(downloadMenuTitle, systemImage: downloadMenuIcon)
+                    Spacer()
+                }
+            }
+
+            Button(action: {
                 isWatchLater.toggle()
                 feedback()
             }) {
@@ -324,6 +334,55 @@ struct VideoMoreOptionsSheet: View {
         }
     }
     
+    private var downloadRecord: OfflineDownload? {
+        OfflineDownloadService.shared.downloads.first { $0.videoId == video.id }
+    }
+
+    private var downloadMenuTitle: String {
+        guard let record = downloadRecord else { return "Download" }
+        switch record.status {
+        case .completed: return record.isExpired ? "Renew download" : "Downloaded"
+        case .downloading, .queued: return "Downloading…"
+        case .paused: return "Resume download"
+        case .failed: return "Retry download"
+        }
+    }
+
+    private var downloadMenuIcon: String {
+        guard let record = downloadRecord else { return "arrow.down.to.line" }
+        switch record.status {
+        case .completed: return record.isExpired ? "arrow.clockwise" : "checkmark.circle.fill"
+        case .downloading, .queued: return "arrow.down.circle"
+        case .paused: return "play.circle"
+        case .failed: return "exclamationmark.circle"
+        }
+    }
+
+    private func downloadThisVideo() async {
+        let service = OfflineDownloadService.shared
+        if !service.hasOfflineDownloadEntitlement {
+            NotificationCenter.default.post(name: .navigateToPremium, object: nil)
+            dismiss()
+            return
+        }
+        if let record = downloadRecord {
+            switch record.status {
+            case .completed where record.isExpired:
+                await service.renewDownload(record.id)
+            case .paused:
+                await service.resumeDownload(record.id)
+            case .failed:
+                _ = try? await service.downloadVideoResolvingURL(video, quality: record.quality)
+            default:
+                break
+            }
+            dismiss()
+            return
+        }
+        _ = try? await service.downloadVideoResolvingURL(video)
+        dismiss()
+    }
+
     // 🔥 PREMIUM: Enhanced haptic feedback
     func feedback() {
         HapticManager.shared.impact(style: .light)

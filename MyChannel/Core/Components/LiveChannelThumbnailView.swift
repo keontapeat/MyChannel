@@ -41,7 +41,7 @@ final class ActivePlayerLimiter: ObservableObject {
     
     // 🔥 CRITICAL: Maximum concurrent video players (prevents render flattening issues)
     // Increased to 8 for faster channel loading while maintaining performance
-    private let maxActivePlayers: Int = 8
+    private let maxActivePlayers: Int = 2
     
     // Track active player URLs in order of activation (oldest first)
     @Published private(set) var activePlayers: [String] = []

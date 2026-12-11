@@ -10,11 +10,15 @@ import SwiftUI
 import Charts
 
 struct AdvancedAnalyticsView: View {
+    @EnvironmentObject private var appState: AppState
     @StateObject private var analyticsService = AdvancedAnalyticsService.shared
     @StateObject private var predictiveEngine = PredictiveAnalyticsEngine.shared
     @State private var selectedTimeRange: TimeRange = .last28Days
     @State private var selectedMetric: Metric = .views
     @State private var isLiveMode = true
+    @State private var dailyViews: [(date: Date, views: Int)] = []
+    @State private var creatorVideos: [Video] = []
+    @State private var viewsChange: Double = 0
     
     enum TimeRange: String, CaseIterable {
         case last7Days = "Last 7 days"
@@ -22,6 +26,16 @@ struct AdvancedAnalyticsView: View {
         case last90Days = "Last 90 days"
         case last12Months = "Last 12 months"
         case lifetime = "Lifetime"
+
+        var dayCount: Int {
+            switch self {
+            case .last7Days: return 7
+            case .last28Days: return 28
+            case .last90Days: return 90
+            case .last12Months: return 365
+            case .lifetime: return 365
+            }
+        }
     }
     
     enum Metric: String, CaseIterable {
@@ -60,28 +74,20 @@ struct AdvancedAnalyticsView: View {
                 // Detailed Stats
                 detailedStatsSection
                 
-                // AI Insights
-                aiInsightsSection
-                
-                // Top Performing Videos
                 topVideosSection
-                
-                // Audience Demographics
-                audienceDemographicsSection
-                
-                // Traffic Sources
-                trafficSourcesSection
-                
-                // Viral Predictions
-                viralPredictionsSection
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 20)
         }
         .navigationTitle("Analytics")
         .navigationBarTitleDisplayMode(.large)
-        .onAppear {
-            loadAnalytics()
+        .task(id: "\(selectedTimeRange.rawValue)-\(isLiveMode)") {
+            await loadAnalytics()
+            guard isLiveMode else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                await loadAnalytics()
+            }
         }
     }
     
@@ -117,51 +123,41 @@ struct AdvancedAnalyticsView: View {
             HStack(spacing: 12) {
                 AnalyticsMetricCard(
                     title: "Views",
-                    value: formatNumber(analyticsService.channelAnalytics?.totalViews ?? 0),
-                    change: "+12.5%",
-                    isPositive: true,
+                    value: formatNumber(periodViews),
+                    change: viewsChange == 0 ? "" : String(format: "%+.1f%%", viewsChange),
+                    isPositive: viewsChange >= 0,
                     icon: "eye.fill",
                     color: .blue
                 )
                 .frame(width: 160)
-                
-                AnalyticsMetricCard(
-                    title: "Watch Time",
-                    value: formatHours(Double(analyticsService.channelAnalytics?.totalViews ?? 0) * 0.3 / 60),
-                    change: "+8.3%",
-                    isPositive: true,
-                    icon: "clock.fill",
-                    color: .green
-                )
-                .frame(width: 160)
-                
+
                 AnalyticsMetricCard(
                     title: "Subscribers",
-                    value: formatNumber(analyticsService.channelAnalytics?.totalSubscribers ?? 0),
-                    change: "+5.2%",
+                    value: formatNumber(analyticsService.channelAnalytics?.totalSubscribers ?? appState.currentUser?.subscriberCount ?? 0),
+                    change: "",
                     isPositive: true,
                     icon: "person.2.fill",
                     color: .purple
                 )
                 .frame(width: 160)
-                
+
                 AnalyticsMetricCard(
-                    title: "Revenue",
-                    value: "$\(String(format: "%.0f", analyticsService.channelAnalytics?.totalRevenue ?? 0))",
-                    change: "+18.7%",
-                    isPositive: true,
-                    icon: "dollarsign.circle.fill",
-                    color: .orange
-                )
-                .frame(width: 160)
-                
-                AnalyticsMetricCard(
-                    title: "Engagement",
-                    value: "\(String(format: "%.1f", calculateEngagementRate()))%",
-                    change: "+2.1%",
+                    title: "Likes",
+                    value: formatNumber(creatorVideos.reduce(0) { $0 + $1.likeCount }),
+                    change: "",
                     isPositive: true,
                     icon: "hand.thumbsup.fill",
                     color: .pink
+                )
+                .frame(width: 160)
+
+                AnalyticsMetricCard(
+                    title: "Comments",
+                    value: formatNumber(creatorVideos.reduce(0) { $0 + $1.commentCount }),
+                    change: "",
+                    isPositive: true,
+                    icon: "bubble.left.fill",
+                    color: .orange
                 )
                 .frame(width: 160)
             }
@@ -220,28 +216,23 @@ struct AdvancedAnalyticsView: View {
         }
     }
 
+    private var periodViews: Int {
+        let recorded = dailyViews.reduce(0) { $0 + $1.views }
+        if recorded > 0 { return recorded }
+        return creatorVideos.reduce(0) { $0 + $1.viewCount }
+    }
+
     @ViewBuilder
     private var analyticsLineChart: some View {
-        let analytics = analyticsService.channelAnalytics
-        // Generate deterministic 28-day series from available totals
-        let calendar = Calendar.current
-        let today = Date()
-        let points: [(date: Date, value: Double)] = (0..<28).reversed().map { daysAgo in
-            let date = calendar.date(byAdding: .day, value: -daysAgo, to: today) ?? today
-            let base: Double
-            switch selectedMetric {
-            case .views:       base = Double(analytics?.totalViews ?? 50_000) / 28.0
-            case .watchTime:   base = (analytics?.totalWatchTime ?? 86400) / 28.0 / 60.0
-            case .subscribers: base = Double(analytics?.totalSubscribers ?? 1000) / 28.0
-            case .revenue:     base = (analytics?.totalRevenue ?? 500) / 28.0
-            case .engagement:  base = (analytics?.subscriberGrowthRate ?? 3.5)
-            }
-            // Add deterministic variance from the day's hash
-            let seed = Double((daysAgo * 17 + 5) % 100) / 100.0
-            return (date, max(0, base * (0.7 + seed * 0.6)))
-        }
+        let points = dailyViews.map { (date: $0.date, value: Double($0.views)) }
 
         VStack(spacing: 8) {
+            if points.allSatisfy({ $0.value == 0 }) {
+                Text("No daily views recorded for this range yet.")
+                    .font(.system(size: 13))
+                    .foregroundColor(AppTheme.Colors.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             Chart {
                 ForEach(Array(points.enumerated()), id: \.offset) { _, point in
                     LineMark(
@@ -299,13 +290,15 @@ struct AdvancedAnalyticsView: View {
             Text("Detailed Statistics")
                 .font(.system(size: 20, weight: .semibold))
 
+            let count = max(creatorVideos.count, 1)
+            let likes = creatorVideos.reduce(0) { $0 + $1.likeCount }
+            let comments = creatorVideos.reduce(0) { $0 + $1.commentCount }
+            let views = max(creatorVideos.reduce(0) { $0 + $1.viewCount }, 1)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 2), spacing: 12) {
-                DetailedStatCard(title: "Avg View Duration", value: "2:45", icon: "clock", color: .blue)
-                DetailedStatCard(title: "CTR", value: "8.2%", icon: "hand.point.up.left", color: .green)
-                DetailedStatCard(title: "Likes per Video", value: "524", icon: "hand.thumbsup", color: .pink)
-                DetailedStatCard(title: "Comments per Video", value: "89", icon: "bubble.left", color: .purple)
-                DetailedStatCard(title: "Shares", value: "1.2K", icon: "square.and.arrow.up", color: .orange)
-                DetailedStatCard(title: "Retention Rate", value: "78%", icon: "chart.line.uptrend.xyaxis", color: .indigo)
+                DetailedStatCard(title: "Videos", value: "\(creatorVideos.count)", icon: "play.rectangle", color: .blue)
+                DetailedStatCard(title: "Likes per video", value: "\(likes / count)", icon: "hand.thumbsup", color: .pink)
+                DetailedStatCard(title: "Comments per video", value: "\(comments / count)", icon: "bubble.left", color: .purple)
+                DetailedStatCard(title: "Like rate", value: String(format: "%.1f%%", Double(likes) / Double(views) * 100), icon: "chart.line.uptrend.xyaxis", color: .green)
             }
         }
     }
@@ -368,10 +361,21 @@ struct AdvancedAnalyticsView: View {
                     .foregroundColor(AppTheme.Colors.primary)
             }
             
-            // Placeholder for top videos
-            VStack(spacing: 12) {
-                ForEach(0..<3, id: \.self) { index in
-                    AnalyticsTopVideoRow(rank: index + 1, title: "Amazing Content #\(index + 1)", views: "125K", change: "+\(15 - index * 2)%")
+            let ranked = creatorVideos.sorted { $0.viewCount > $1.viewCount }.prefix(5)
+            if ranked.isEmpty {
+                Text("Upload a video to see it here.")
+                    .font(.system(size: 14))
+                    .foregroundColor(AppTheme.Colors.textSecondary)
+            } else {
+                VStack(spacing: 12) {
+                    ForEach(Array(ranked.enumerated()), id: \.element.id) { index, video in
+                        AnalyticsTopVideoRow(
+                            rank: index + 1,
+                            title: video.title,
+                            views: formatNumber(video.viewCount),
+                            change: ""
+                        )
+                    }
                 }
             }
         }
@@ -442,8 +446,18 @@ struct AdvancedAnalyticsView: View {
     
     // MARK: - Helper Functions
     
-    private func loadAnalytics() {
-        // Analytics are already loaded via AdvancedAnalyticsService
+    private func loadAnalytics() async {
+        guard let creatorId = appState.currentUser?.id, !creatorId.isEmpty else { return }
+        _ = try? await analyticsService.getChannelAnalytics(for: creatorId)
+        let series = await RealtimeViewTracker.shared.fetchDailyViews(creatorId: creatorId, days: selectedTimeRange.dayCount)
+        let videos = await VideoFirestoreService.shared.fetchVideosByCreator(creatorId: creatorId, limit: 50)
+        let half = max(series.count / 2, 1)
+        let recent = series.suffix(half).reduce(0) { $0 + $1.views }
+        let prior = series.prefix(max(series.count - half, 0)).reduce(0) { $0 + $1.views }
+        let change = prior > 0 ? (Double(recent - prior) / Double(prior)) * 100 : 0
+        dailyViews = series
+        creatorVideos = videos
+        viewsChange = change
     }
     
     private func formatNumber(_ number: Int) -> String {
@@ -470,8 +484,9 @@ struct AdvancedAnalyticsView: View {
             return 0.0
         }
         
-        let engagementActions = Double(analytics.totalSubscribers) * 0.1 // Simulated
-        return (engagementActions / Double(analytics.totalViews)) * 100
+        let likes = creatorVideos.reduce(0) { $0 + $1.likeCount }
+        let comments = creatorVideos.reduce(0) { $0 + $1.commentCount }
+        return (Double(likes + comments) / Double(analytics.totalViews)) * 100
     }
 }
 
@@ -503,13 +518,15 @@ struct AnalyticsMetricCard: View {
                     .font(.system(size: 22, weight: .bold, design: .rounded))
                     .foregroundColor(AppTheme.Colors.textPrimary)
                 
-                HStack(spacing: 4) {
-                    Image(systemName: isPositive ? "arrow.up" : "arrow.down")
-                        .font(.system(size: 10, weight: .bold))
-                    Text(change)
-                        .font(.system(size: 11, weight: .semibold))
+                if !change.isEmpty {
+                    HStack(spacing: 4) {
+                        Image(systemName: isPositive ? "arrow.up" : "arrow.down")
+                            .font(.system(size: 10, weight: .bold))
+                        Text(change)
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundColor(isPositive ? .green : .red)
                 }
-                .foregroundColor(isPositive ? .green : .red)
             }
         }
         .padding(14)

@@ -70,6 +70,7 @@ final class SettingsService: ObservableObject {
     }
 
     func deleteAllDownloads() {
+        // Legacy key only — OfflineDownloadService owns the real offline library.
         userDefaults.removeObject(forKey: "downloadedVideos")
     }
 

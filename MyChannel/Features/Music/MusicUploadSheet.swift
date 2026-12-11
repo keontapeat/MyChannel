@@ -205,23 +205,6 @@ struct MusicUploadSheet: View {
                         .buttonStyle(.plain)
                     }
 
-                    // Scheduling is unavailable until the trusted backend supports it.
-                    uploadCard {
-                        uploadSectionLabel("RELEASE SCHEDULE")
-                        HStack(alignment: .top, spacing: 12) {
-                            Image(systemName: "calendar.badge.exclamationmark")
-                                .foregroundColor(.secondary)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Scheduled releases are coming soon")
-                                    .font(.system(size: 15, weight: .medium))
-                                Text("Uploads remain private while processing and review complete. Scheduling will be enabled when server-side release controls are available.")
-                                    .font(.system(size: 12))
-                                    .foregroundColor(.secondary)
-                            }
-                        }
-                        .padding(16)
-                    }
-
                     // Audio file card
                     uploadCard {
                         uploadSectionLabel("AUDIO FILE")

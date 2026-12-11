@@ -8,13 +8,17 @@ struct PremiumMoviesHubSection: View {
     @State private var isShowingAllMovies: Bool = false
     
     private var movies: [FreeMovie] {
-        FreeMovie.sampleMovies
+        MovieCatalogRanking.homeSpotlightCatalog()
     }
-    
+
     private var filteredMovies: [FreeMovie] {
-        movies.filter { $0.genre.contains(selectedGenre) }
+        let genreMatches = movies.filter { $0.genre.contains(selectedGenre) }
+        if genreMatches.isEmpty {
+            return Array(movies.prefix(8))
+        }
+        return genreMatches
     }
-    
+
     private var featuredMovie: FreeMovie? {
         movies.first
     }
@@ -164,13 +168,12 @@ struct FeaturedMovieBanner: View {
                     
                     HStack {
                         VStack(alignment: .leading, spacing: 8) {
-                            // MyChannel Original Badge
                             HStack(spacing: 6) {
-                                Image(systemName: "crown.fill")
+                                Image(systemName: "play.rectangle.fill")
                                     .font(.system(size: 12))
                                     .foregroundColor(.white)
-                                
-                                Text("MyChannel Original")
+
+                                Text("Official Trailer")
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundColor(.white)
                             }
@@ -440,34 +443,19 @@ struct PremiumMovieCard: View {
         }) {
             VStack(alignment: .leading, spacing: 12) {
                 ZStack(alignment: .center) {
-                    AsyncImage(url: URL(string: movie.posterURL)) { phase in
-                        switch phase {
-                        case .success(let image):
+                    MultiSourceAsyncImage(
+                        urls: movie.posterCandidates,
+                        content: { image in
                             image
                                 .resizable()
                                 .aspectRatio(2/3, contentMode: .fill)
-                        case .failure(_):
-                            Rectangle()
-                                .fill(
-                                    LinearGradient(
-                                        colors: [Color.blue.opacity(0.35), Color.purple.opacity(0.2)],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
-                                )
-                                .overlay(
-                                    Image(systemName: "film.fill")
-                                        .font(.system(size: 28, weight: .semibold))
-                                        .foregroundColor(.white.opacity(0.9))
-                                )
-                        case .empty:
+                        },
+                        placeholder: {
                             SkeletonView()
                                 .aspectRatio(2/3, contentMode: .fill)
                                 .cornerRadius(12)
-                        @unknown default:
-                            Color.clear
                         }
-                    }
+                    )
                     .frame(width: 140, height: 210)
                     .cornerRadius(12)
                     .clipped()
@@ -476,7 +464,8 @@ struct PremiumMovieCard: View {
                             .stroke(AppTheme.Colors.divider.opacity(0.12), lineWidth: 1)
                     )
                     .shadow(color: .black.opacity(0.15), radius: 10, x: 0, y: 6)
-                    
+                    .accessibilityLabel("\(movie.title) poster")
+
                     // Play overlay
                     Circle()
                         .fill(.white.opacity(0.95))

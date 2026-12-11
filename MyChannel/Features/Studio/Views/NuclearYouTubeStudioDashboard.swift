@@ -32,6 +32,16 @@ struct NuclearYouTubeStudioDashboard: View {
         case last90Days = "Last 90 days"
         case last365Days = "Last 365 days"
         case lifetime = "Lifetime"
+
+        var dayCount: Int {
+            switch self {
+            case .last7Days: return 7
+            case .last28Days: return 28
+            case .last90Days: return 90
+            case .last365Days: return 365
+            case .lifetime: return 730
+            }
+        }
     }
     
     var body: some View {
@@ -53,7 +63,7 @@ struct NuclearYouTubeStudioDashboard: View {
                         newsCard
                     }
                     .padding(16)
-                    .padding(.bottom, 32)
+                    .padding(.bottom, 128)
                     .frame(maxWidth: 1200)
                 } else {
                     // 🔥 LIST LAYOUT FOR IPHONE
@@ -81,8 +91,8 @@ struct NuclearYouTubeStudioDashboard: View {
                         newsCard
                             .padding(.horizontal, 16)
                             .padding(.top, 16)
-                            .padding(.bottom, 32)
                     }
+                    .padding(.bottom, 128)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -136,6 +146,19 @@ struct NuclearYouTubeStudioDashboard: View {
         }
         .fullScreenCover(isPresented: $showingUploadSheet) {
             UploadView()
+        }
+        .fullScreenCover(isPresented: $showingGoLiveSheet) {
+            NavigationStack {
+                LiveStreamingStudioView()
+                    .environmentObject(appState)
+            }
+        }
+        .sheet(isPresented: $showingCreatePostSheet) {
+            if let creator = appState.currentUser {
+                NavigationStack {
+                    CreatePostView(creator: creator)
+                }
+            }
         }
     }
     
@@ -204,7 +227,10 @@ struct NuclearYouTubeStudioDashboard: View {
                 
                 Menu {
                     ForEach(TimeRange.allCases, id: \.self) { range in
-                        Button(action: { selectedTimeRange = range }) {
+                        Button(action: {
+                            selectedTimeRange = range
+                            Task { await viewModel.reloadAnalytics(days: range.dayCount) }
+                        }) {
                             HStack {
                                 Text(range.rawValue)
                                 if selectedTimeRange == range {
@@ -243,10 +269,10 @@ struct NuclearYouTubeStudioDashboard: View {
                     .frame(height: 50)
                 
                 AnalyticsStatItem(
-                    title: "Watch time (hours)",
-                    value: viewModel.formattedWatchTime,
-                    change: viewModel.watchTimeChange,
-                    isPositive: viewModel.watchTimeChange >= 0
+                    title: "Watch time",
+                    value: "—",
+                    change: 0,
+                    isPositive: true
                 )
                 
                 Divider()
@@ -510,22 +536,20 @@ struct NuclearYouTubeStudioDashboard: View {
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundColor(AppTheme.Colors.textPrimary)
                 
-                // AI badge (we have this, YouTube doesn't!)
-                Text("AI")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(LinearGradient(colors: [.purple, .blue], startPoint: .leading, endPoint: .trailing))
-                    .clipShape(Capsule())
-                
                 Spacer()
             }
             
-            ForEach(viewModel.contentIdeas.prefix(3)) { idea in
-                IdeaRow(idea: idea)
+            if viewModel.contentIdeas.isEmpty {
+                Text("Ideas show up when something is trending on MyChannel.")
+                    .font(.system(size: 14))
+                    .foregroundColor(AppTheme.Colors.textSecondary)
+            } else {
+                ForEach(viewModel.contentIdeas.prefix(3)) { idea in
+                    IdeaRow(idea: idea)
+                }
             }
             
+            if AppConfig.Features.enableAICoCreator {
             NavigationLink(destination: AICreatorStudioView()) {
                 Text("GET MORE IDEAS")
                     .font(.system(size: 14, weight: .semibold))
@@ -534,6 +558,7 @@ struct NuclearYouTubeStudioDashboard: View {
                     .padding(.vertical, 12)
                     .background(AppTheme.Colors.primary.opacity(0.1))
                     .cornerRadius(8)
+            }
             }
         }
         .padding(16)
@@ -549,13 +574,20 @@ struct NuclearYouTubeStudioDashboard: View {
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundColor(AppTheme.Colors.textPrimary)
             
-            ForEach(viewModel.creatorNews.prefix(2)) { news in
-                NewsRow(news: news)
+            if viewModel.creatorNews.isEmpty {
+                Text("No announcements yet.")
+                    .font(.system(size: 14))
+                    .foregroundColor(AppTheme.Colors.textSecondary)
+            } else {
+                ForEach(viewModel.creatorNews.prefix(2)) { news in
+                    NewsRow(news: news)
+                }
             }
         }
         .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(AppTheme.Colors.surface)
-        .cornerRadius(12)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .shadow(color: .black.opacity(0.05), radius: 8, y: 2)
     }
 }
@@ -629,7 +661,7 @@ class NuclearStudioViewModel: ObservableObject {
         
         // Load all data in parallel for SPEED
         async let videosTask = loadVideos(creatorId: creatorId)
-        async let analyticsTask = loadAnalytics(creatorId: creatorId)
+        async let analyticsTask = loadAnalytics(creatorId: creatorId, days: 28)
         async let commentsTask = loadComments(creatorId: creatorId)
         async let subscribersTask = loadSubscribers(creatorId: creatorId)
         async let ideasTask = loadIdeas()
@@ -642,6 +674,11 @@ class NuclearStudioViewModel: ObservableObject {
     
     func refresh() async {
         await loadDashboard()
+    }
+
+    func reloadAnalytics(days: Int) async {
+        guard let creatorId = AppState.shared.currentUser?.id, !creatorId.isEmpty else { return }
+        await loadAnalytics(creatorId: creatorId, days: days)
     }
     
     private func loadVideos(creatorId: String) async {
@@ -675,21 +712,19 @@ class NuclearStudioViewModel: ObservableObject {
         }
     }
     
-    private func loadAnalytics(creatorId: String) async {
+    private func loadAnalytics(creatorId: String, days: Int) async {
         // 🔥 FIX: Use REAL Firestore data instead of random numbers
         // Fetch ALL creator videos to compute real totals
         let allVideos = await VideoFirestoreService.shared.fetchVideosByCreator(creatorId: creatorId, limit: 100)
         
         // Compute real totals from actual video data
         let realTotalViews = allVideos.reduce(0) { $0 + $1.viewCount }
-        // Estimate watch time: avg 30% of video duration * view count
-        let realWatchTimeSeconds = allVideos.reduce(0.0) { $0 + ($1.duration * 0.3 * Double($1.viewCount)) }
         
         // Get real subscriber count from user's Firestore data
         let realSubscribers = AppState.shared.currentUser?.subscriberCount ?? 0
 
         // 📊 REAL daily traffic (no more Double.random charts)
-        let dailySeries = await RealtimeViewTracker.shared.fetchDailyViews(creatorId: creatorId, days: 28)
+        let dailySeries = await RealtimeViewTracker.shared.fetchDailyViews(creatorId: creatorId, days: max(days, 1))
         let viewsTodayReal = await RealtimeViewTracker.shared.fetchViewsToday(creatorId: creatorId)
         let watchingNowReal = await RealtimeViewTracker.shared.fetchWatchingNow(creatorId: creatorId)
 
@@ -705,12 +740,12 @@ class NuclearStudioViewModel: ObservableObject {
         
         await MainActor.run {
             self.totalViews = realTotalViews
-            self.totalWatchTimeHours = realWatchTimeSeconds / 3600.0
+            self.totalWatchTimeHours = 0
             self.totalSubscribers = realSubscribers
             
             // Real period-over-period change derived from daily buckets
             self.viewsChange = periodViewsChange
-            self.watchTimeChange = periodViewsChange // watch time tracks views closely
+            self.watchTimeChange = 0
             // subscribersChange is set by loadSubscribers() from real subscription dates
             
             // Generate real summary
@@ -776,6 +811,7 @@ class NuclearStudioViewModel: ObservableObject {
                         username: d["username"] as? String ?? d["displayName"] as? String ?? "Anonymous",
                         text: d["text"] as? String ?? d["content"] as? String ?? "",
                         videoTitle: videoTitles[videoId] ?? "Video",
+                        videoId: videoId,
                         avatarURL: d["avatarURL"] as? String ?? d["profileImageURL"] as? String ?? "",
                         timestamp: (d["createdAt"] as? Timestamp)?.dateValue() ?? Date()
                     )
@@ -913,14 +949,6 @@ class NuclearStudioViewModel: ObservableObject {
 
         // Fall back to evergreen creator best-practices (clearly generic tips,
         // not fabricated channel-specific stats).
-        if ideas.isEmpty {
-            ideas = [
-                ContentIdea(id: "tip-1", title: "Hook viewers in the first 5 seconds", description: "Strong intros lift retention and watch time.", trendScore: 0.8),
-                ContentIdea(id: "tip-2", title: "Post consistently", description: "A regular schedule trains the algorithm and your audience.", trendScore: 0.72),
-                ContentIdea(id: "tip-3", title: "Reply to early comments", description: "Engagement in the first hour boosts reach.", trendScore: 0.66)
-            ]
-        }
-
         await MainActor.run { self.contentIdeas = ideas }
     }
     
@@ -950,22 +978,6 @@ class NuclearStudioViewModel: ObservableObject {
             print("ℹ️ [NuclearStudio] No creator_news collection yet: \(error.localizedDescription)")
         }
         #endif
-
-        // Honest fallback that respects the monetization feature gate so we never
-        // promise payouts that aren't enabled in this build.
-        if items.isEmpty {
-            if AppConfig.Features.enableCreatorMonetization {
-                items = [
-                    CreatorNews(id: "n1", title: "Track your earnings in real time", description: "Your revenue updates live in the Earnings tab.", date: Date(), imageURL: nil),
-                    CreatorNews(id: "n2", title: "Grow with analytics", description: "Check which videos drive the most watch time.", date: Date().addingTimeInterval(-86400), imageURL: nil)
-                ]
-            } else {
-                items = [
-                    CreatorNews(id: "n1", title: "Welcome to Creator Studio", description: "Upload, manage, and track your videos all in one place.", date: Date(), imageURL: nil),
-                    CreatorNews(id: "n2", title: "Monetization coming soon", description: "Creator payouts are being finalized and will roll out in an update.", date: Date().addingTimeInterval(-86400), imageURL: nil)
-                ]
-            }
-        }
 
         await MainActor.run { self.creatorNews = items }
     }

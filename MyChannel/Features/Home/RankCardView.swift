@@ -79,17 +79,20 @@ struct RankCardView: View {
                 Text(displayName)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(.primary)
-                    .lineLimit(1)
-                    .frame(width: 110)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .frame(width: 120, height: 36, alignment: .top)
 
                 Text(displaySubtitle)
                     .font(.system(size: 11))
                     .foregroundColor(.secondary)
                     .lineLimit(1)
-                    .frame(width: 110)
+                    .frame(width: 120)
             }
         }
         .frame(width: 120)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Rank \(displayRank), \(displayName), \(displaySubtitle)")
     }
 
     private var placeholderCircle: some View {

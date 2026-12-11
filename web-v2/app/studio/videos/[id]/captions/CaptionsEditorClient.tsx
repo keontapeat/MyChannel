@@ -221,7 +221,7 @@ export default function CaptionsEditorClient({ videoId: initialVideoId }: { vide
         {/* Header */}
         <header className="sticky top-0 z-50 bg-[rgb(var(--color-background))]/95 backdrop-blur border-b border-[rgb(var(--color-border))] px-4 py-3">
           <div className="flex items-center gap-3">
-            <Link href={`/studio/videos/${videoId}/edit`} className="p-2 hover:bg-[rgb(var(--color-surface-hover))] rounded-full">
+            <Link href={`/studio/video-edit?videoId=${videoId}`} className="p-2 hover:bg-[rgb(var(--color-surface-hover))] rounded-full">
               <ChevronLeft size={20} className="text-[rgb(var(--color-text-primary))]" />
             </Link>
             <Subtitles size={20} className="text-blue-500" />

@@ -131,6 +131,82 @@ final class UserFirestoreService: ObservableObject {
         print("✅ User profile saved to Firestore with banner video: \(user.bannerVideoURL ?? "nil")")
         #endif
     }
+
+    /// Writes only the fields the profile editor owns. Subscriber counts,
+    /// strikes, and subscription flags stay on the server so a name change
+    /// cannot be rejected with the rest of the document.
+    func updateEditableProfile(_ user: User) async throws {
+        #if canImport(FirebaseFirestore)
+        let ref = db.collection("users").document(user.id)
+        var userData: [String: Any] = [
+            "username": user.username,
+            "displayName": user.displayName,
+            "email": user.email,
+            "bio": user.bio ?? "",
+            "location": user.location ?? "",
+            "website": user.website ?? "",
+            "showWebsiteOnProfile": user.showWebsiteOnProfile ?? false,
+            "showOnlineStatus": user.showOnlineStatus ?? false,
+            "isCreator": user.isCreator,
+            "updatedAt": FieldValue.serverTimestamp(),
+            "lastActiveAt": (user.showOnlineStatus ?? false) ? FieldValue.serverTimestamp() : FieldValue.delete()
+        ]
+        if let profileImageURL = Self.rulesSafeImageURL(user.profileImageURL) {
+            userData["profileImageURL"] = profileImageURL
+            userData["avatarUrl"] = profileImageURL
+        }
+        if let bannerImageURL = Self.rulesSafeImageURL(user.bannerImageURL) {
+            userData["bannerImageURL"] = bannerImageURL
+            userData["bannerImageUrl"] = bannerImageURL
+        }
+        if let bannerVideoURL = user.bannerVideoURL, bannerVideoURL.hasPrefix("https://") {
+            userData["bannerVideoURL"] = bannerVideoURL
+            if let bannerVideoMuted = user.bannerVideoMuted {
+                userData["bannerVideoMuted"] = bannerVideoMuted
+            }
+            if let bannerVideoContentMode = user.bannerVideoContentMode {
+                userData["bannerVideoContentMode"] = bannerVideoContentMode.rawValue
+            }
+        }
+        try await ref.setData(userData, merge: true)
+        print("✅ Editable profile saved: \(user.displayName)")
+        #endif
+    }
+
+    /// Copies the current name and photo onto every video this account owns.
+    /// Home, Flicks, and watch pages read those fields, so a profile save has
+    /// to update them or other people keep seeing the old name and picture.
+    func propagateIdentityToVideos(_ user: User) async {
+        #if canImport(FirebaseFirestore)
+        var payload: [String: Any] = [
+            "creatorDisplayName": user.displayName,
+            "creatorName": user.displayName,
+            "creatorUsername": user.username
+        ]
+        if let imageURL = Self.rulesSafeImageURL(user.profileImageURL) {
+            payload["creatorProfileImage"] = imageURL
+            payload["creatorAvatarURL"] = imageURL
+        }
+        let creatorDocs = (try? await db.collection("videos")
+            .whereField("creatorId", isEqualTo: user.id)
+            .getDocuments())?.documents ?? []
+        let userDocs = (try? await db.collection("videos")
+            .whereField("userId", isEqualTo: user.id)
+            .getDocuments())?.documents ?? []
+        var seen = Set<String>()
+        let docs = (creatorDocs + userDocs).filter { seen.insert($0.documentID).inserted }
+        var index = 0
+        while index < docs.count {
+            let batch = db.batch()
+            let end = min(index + 400, docs.count)
+            for doc in docs[index..<end] {
+                batch.updateData(payload, forDocument: doc.reference)
+            }
+            try? await batch.commit()
+            index = end
+        }
+        #endif
+    }
     
     /// Load complete user profile from Firestore
     func fetchUser(id: String) async throws -> User? {
@@ -234,6 +310,29 @@ final class UserFirestoreService: ObservableObject {
 
 #if canImport(FirebaseFirestore)
 private extension UserFirestoreService {
+    static func rulesSafeImageURL(_ url: String?) -> String? {
+        guard let url, !url.isEmpty else { return nil }
+        let lower = url.lowercased()
+        guard lower.hasPrefix("https://") else { return nil }
+        guard !lower.contains("wikipedia.org"), !lower.contains("wikimedia.org"), !lower.hasSuffix(".svg") else { return nil }
+        let approved = lower.contains("firebasestorage.googleapis.com")
+            || lower.contains("ytimg.com")
+            || lower.contains("imgur.com")
+            || lower.contains("cloudinary.com")
+            || lower.contains("googleusercontent.com")
+            || lower.contains("akamaized.net")
+            || lower.contains("cloudfront.net")
+            || lower.contains("pluto.tv")
+            || lower.contains("image.tmdb.org")
+            || lower.contains("mzstatic.com")
+            || lower.contains(".jpg")
+            || lower.contains(".jpeg")
+            || lower.contains(".png")
+            || lower.contains(".webp")
+            || lower.contains(".gif")
+        return approved ? url : nil
+    }
+
     static func parseSocialLinks(from data: [String: Any]) -> [SocialLink] {
         guard let linksArray = data["socialLinks"] as? [[String: Any]] else { return [] }
         return linksArray.compactMap { dict -> SocialLink? in

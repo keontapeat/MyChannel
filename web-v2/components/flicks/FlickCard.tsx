@@ -144,14 +144,14 @@ const FlickCard = ({ flick, isActive, isVisible }: FlickCardProps) => {
               className="h-10 w-10 rounded-full border-2 border-white object-cover shadow-lg"
             />
           </button>
-          <div className="flex min-w-0 items-center gap-1 text-white">
+          <div className="flex min-w-0 items-center gap-1 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
             <span className="truncate text-[15px] font-bold">{flick.creator.username}</span>
             {flick.creator.isVerified && <CheckCircle size={14} className="fill-white text-black" />}
           </div>
           <button
             type="button"
             onClick={handleFollow}
-            className="h-8 rounded-full border border-white/75 bg-black/25 px-4 text-sm font-semibold text-white backdrop-blur-md transition hover:bg-white/15"
+            className="h-8 rounded-full border border-white/40 bg-black/65 px-4 text-sm font-semibold text-white"
           >
             {isFollowing ? 'Following' : 'Follow'}
           </button>
@@ -163,22 +163,22 @@ const FlickCard = ({ flick, isActive, isVisible }: FlickCardProps) => {
           className="block max-w-full text-left"
           aria-expanded={showDescription}
         >
-          <h2 className="line-clamp-1 text-[15px] font-semibold text-white">{flick.title}</h2>
+          <h2 className="line-clamp-1 text-[15px] font-semibold text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">{flick.title}</h2>
           {flick.description && (
-            <p className={`mt-1 text-sm leading-5 text-white/90 ${showDescription ? '' : 'line-clamp-2'}`}>
+            <p className={`mt-1 text-sm leading-5 text-white/90 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] ${showDescription ? '' : 'line-clamp-2'}`}>
               {flick.description}
             </p>
           )}
         </button>
 
         {flick.tags.length > 0 && (
-          <p className="line-clamp-1 text-sm font-semibold text-white/90">
+          <p className="line-clamp-1 text-sm font-semibold text-white/90 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
             {flick.tags.slice(0, 3).map((tag) => `#${tag}`).join('  ')}
           </p>
         )}
 
         {flick.musicTrack && (
-          <div className="flex items-center gap-2 text-xs font-medium text-white/85">
+          <div className="flex items-center gap-2 text-xs font-medium text-white/85 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
             <Music size={14} />
             <span className="truncate">{flick.musicTrack.title} · {flick.musicTrack.artist}</span>
           </div>
@@ -231,10 +231,10 @@ interface ActionButtonProps {
 
 const ActionButton = ({ onClick, label, ariaLabel, children }: ActionButtonProps) => (
   <button type="button" onClick={onClick} className="group flex min-h-12 min-w-12 flex-col items-center justify-center gap-0.5" aria-label={ariaLabel}>
-    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/30 shadow-lg backdrop-blur-md transition group-hover:bg-black/45">
+    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/65 ring-1 ring-white/25">
       {children}
     </span>
-    {label && <span className="max-w-14 truncate text-[11px] font-semibold text-white drop-shadow">{label}</span>}
+    {label && <span className="max-w-14 truncate text-[11px] font-semibold text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">{label}</span>}
   </button>
 );
 

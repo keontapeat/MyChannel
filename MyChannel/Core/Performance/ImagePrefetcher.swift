@@ -193,9 +193,12 @@ class ImageCache {
         return has
     }
     
-    func store(_ image: UIImage, for url: URL) {
-        let cost = Int(image.size.width * image.size.height * 4)
-        cache.setObject(image, forKey: url as NSURL, cost: cost)
+    @discardableResult
+    func store(_ image: UIImage, for url: URL) -> UIImage {
+        let trimmed = image.trimmingDarkEdgeBars()
+        let cost = Int(trimmed.size.width * trimmed.size.height * 4)
+        cache.setObject(trimmed, forKey: url as NSURL, cost: cost)
+        return trimmed
     }
 
     /// Downsample JPEG/PNG data before caching — avoids full-res decode on main thread.

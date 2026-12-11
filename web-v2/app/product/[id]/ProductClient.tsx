@@ -16,7 +16,10 @@ export default function ProductClient({ productId: initialProductId }: ProductCl
     const segments = window.location.pathname.split('/').filter(Boolean);
     const productIndex = segments.indexOf('product');
     const pathId = productIndex >= 0 ? segments[productIndex + 1] : '';
-    if (pathId && pathId !== '_fallback') setProductId(decodeURIComponent(pathId));
+    if (pathId && pathId !== '_fallback') {
+      const decoded = decodeURIComponent(pathId);
+      setTimeout(() => setProductId(decoded), 0);
+    }
   }, [initialProductId]);
 
   useEffect(() => {

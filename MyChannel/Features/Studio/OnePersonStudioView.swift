@@ -49,13 +49,13 @@ struct SelfImprovingAISystem {
     static let shared = SelfImprovingAISystem()
     private init() {}
     
-    var currentQualityScore: Double = 85.0
-    var totalGenerations: Int = 1247
-    var successRate: Double = 0.92
-    var averageUserRating: Double = 4.7
+    var currentQualityScore: Double = 0
+    var totalGenerations: Int = 0
+    var successRate: Double = 0
+    var averageUserRating: Double = 0
     
     func getImprovementStatus() -> String {
-        return "Learning from user interactions..."
+        return "No generations recorded"
     }
 }
 

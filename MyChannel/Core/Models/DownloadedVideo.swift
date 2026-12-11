@@ -28,6 +28,35 @@ enum DownloadVideoQuality: String, Codable, CaseIterable {
         }
     }
 
+    /// YouTube download picker label (Standard / Higher / Best).
+    var youtubePickerLabel: String {
+        switch self {
+        case .low, .medium: return "Standard"
+        case .high:         return "Higher"
+        case .hd, .highest: return "Best"
+        }
+    }
+
+    /// YouTube download picker subtitle.
+    var youtubePickerSubtitle: String? {
+        switch self {
+        case .low, .medium: return "Smaller file"
+        case .high:         return nil
+        case .hd, .highest: return "Larger file"
+        }
+    }
+
+    /// HLS `AVAssetDownloadTaskMinimumRequiredMediaBitrateKey` for this quality.
+    var hlsMinimumBitrate: Int {
+        switch self {
+        case .low:     return 400_000
+        case .medium:  return 800_000
+        case .high:    return 2_000_000
+        case .hd:      return 4_500_000
+        case .highest: return 8_000_000
+        }
+    }
+
     var color: Color {
         switch self {
         case .low:     return .gray
@@ -46,6 +75,20 @@ enum DownloadVideoQuality: String, Codable, CaseIterable {
         case .hd:      return "~400MB per hour"
         case .highest: return "~600MB per hour"
         }
+    }
+
+    /// Estimated on-disk size for a video of the given duration.
+    func estimatedBytes(forDuration duration: TimeInterval) -> Int64 {
+        let hours = max(duration / 3600.0, 1.0 / 60.0)
+        let perHour: Double
+        switch self {
+        case .low:     perHour = 50
+        case .medium:  perHour = 100
+        case .high:    perHour = 200
+        case .hd:      perHour = 400
+        case .highest: perHour = 600
+        }
+        return Int64(perHour * hours * 1024 * 1024)
     }
 }
 

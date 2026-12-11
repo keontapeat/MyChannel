@@ -3,6 +3,14 @@ import AVKit
 import AVFoundation
 import FirebaseFirestore
 
+/// Firestore collection that owns engagement counters for this feed item.
+enum FlickEngagementStore: String, Hashable, Codable {
+    case flicks
+    case videos
+
+    var collectionName: String { rawValue }
+}
+
 struct NuclearFlick: Identifiable, Hashable {
     let id: String
     let videoURL: String
@@ -20,6 +28,35 @@ struct NuclearFlick: Identifiable, Hashable {
     let musicTrack: FlickMusicTrack?
     let contentSource: Video.ContentSource
     let externalID: String?
+    /// Where likes, views, shares, and events are aggregated (`flicks` doc vs `videos` doc).
+    let engagementStore: FlickEngagementStore
+
+    func withEngagementCounts(
+        viewCount: Int? = nil,
+        likeCount: Int? = nil,
+        commentCount: Int? = nil,
+        shareCount: Int? = nil
+    ) -> NuclearFlick {
+        NuclearFlick(
+            id: id,
+            videoURL: videoURL,
+            thumbnailURL: thumbnailURL,
+            title: title,
+            description: description,
+            duration: duration,
+            viewCount: viewCount ?? self.viewCount,
+            likeCount: likeCount ?? self.likeCount,
+            commentCount: commentCount ?? self.commentCount,
+            shareCount: shareCount ?? self.shareCount,
+            createdAt: createdAt,
+            creator: creator,
+            tags: tags,
+            musicTrack: musicTrack,
+            contentSource: contentSource,
+            externalID: externalID,
+            engagementStore: engagementStore
+        )
+    }
     
     func toVideo() -> Video {
         Video(
@@ -80,6 +117,10 @@ struct FlickMusicTrack: Identifiable, Hashable {
 /// (in `NuclearVideoPlayerView`) always agree on where the interactive
 /// scrubber strip is. Keeping this in one place avoids the two views
 /// drifting apart and the scrubber becoming untappable again.
+extension Notification.Name {
+    static let flickCommentPosted = Notification.Name("flickCommentPosted")
+}
+
 enum FlicksLayout {
     /// Height of the bottom strip reserved for the scrubber's drag gesture.
     /// The full-screen tap/double-tap/long-press catcher stops above this

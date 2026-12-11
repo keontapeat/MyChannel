@@ -142,7 +142,7 @@ export default function CreatorStudioPage() {
           };
         });
 
-        const sorted = [...vids].sort((a, b) => b.views - a.views).slice(0, 5);
+        const sorted = vids.slice(0, 5);
 
         // Subscriber count from user doc
         const subs = userSnap.exists() ? (userSnap.data().subscriberCount ?? 0) : 0;
@@ -152,10 +152,10 @@ export default function CreatorStudioPage() {
             totalViews,
             totalSubscribers: subs,
             totalVideos: vids.length,
-            watchTimeHours: Math.round(totalViews * 0.12), // estimate: avg ~7 min watch time
-            viewsLast28: Math.round(totalViews * 0.22),
-            subscribersLast28: Math.round(subs * 0.04),
-            revenueEstimate: Math.round((totalViews / 1000) * 1.85 * 100) / 100,
+            watchTimeHours: 0,
+            viewsLast28: totalViews,
+            subscribersLast28: 0,
+            revenueEstimate: 0,
           });
           setTopVideos(sorted);
         }
@@ -266,10 +266,10 @@ export default function CreatorStudioPage() {
               </div>
             ) : s ? (
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                <StatCard icon={Eye}       iconColor="text-blue-500"   label="Views (28 days)"    value={formatNum(s.viewsLast28)}      sub={`${formatNum(s.totalViews)} total`}      subColor="text-[rgb(var(--color-text-tertiary))]" />
-                <StatCard icon={Clock}     iconColor="text-purple-500" label="Watch time (hrs)"   value={formatNum(s.watchTimeHours)}   sub="Last 28 days" subColor="text-[rgb(var(--color-text-tertiary))]" />
-                <StatCard icon={Users}     iconColor="text-red-500"    label="Subscribers"        value={formatNum(s.totalSubscribers)} sub={`+${formatNum(s.subscribersLast28)} this month`} />
-                <StatCard icon={DollarSign} iconColor="text-green-500" label="Est. revenue"       value={`$${s.revenueEstimate.toFixed(2)}`} sub="Last 28 days" subColor="text-green-600" />
+                <StatCard icon={Eye}       iconColor="text-blue-500"   label="Views"              value={formatNum(s.totalViews)}      sub={`${s.totalVideos} videos loaded`} subColor="text-[rgb(var(--color-text-tertiary))]" />
+                <StatCard icon={Clock}     iconColor="text-purple-500" label="Watch time"         value="—"                         sub="Not tracked yet" subColor="text-[rgb(var(--color-text-tertiary))]" />
+                <StatCard icon={Users}     iconColor="text-red-500"    label="Subscribers"        value={formatNum(s.totalSubscribers)} sub="Channel total" />
+                <StatCard icon={DollarSign} iconColor="text-green-500" label="Revenue"            value="Ledger"                    sub="Open monetization" subColor="text-[rgb(var(--color-text-tertiary))]" />
               </div>
             ) : (
               <div className="p-6 bg-[rgb(var(--color-surface))] rounded-xl text-center">

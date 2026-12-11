@@ -4,25 +4,36 @@ import UIKit
 
 /// Phase 97: HomeKit Smart Lights Sync
 /// Extracts the dominant color of the current video frame and updates the user's HomeKit smart lights to match (Ambilight effect).
+///
+/// `HMHomeManager` is created lazily so cold launch never triggers HomeKit permission work
+/// until the user enables ambilight (Guideline 5.1.1).
 @MainActor
 final class HomeKitSyncEngine: NSObject, ObservableObject {
     static let shared = HomeKitSyncEngine()
     
-    private let homeManager = HMHomeManager()
+    private var homeManager: HMHomeManager?
     @Published var isHomeKitReady = false
     
     private var lastColorUpdate = Date.distantPast
     
     private override init() {
         super.init()
-        homeManager.delegate = self
+    }
+
+    private func ensureHomeManager() {
+        guard homeManager == nil else { return }
+        let manager = HMHomeManager()
+        manager.delegate = self
+        homeManager = manager
     }
     
     /// Called periodically with a captured frame from the video
     func syncLights(with frame: UIImage) {
+        ensureHomeManager()
         guard isHomeKitReady, Date().timeIntervalSince(lastColorUpdate) > 1.0 else { return }
         
-        Task.detached {
+        Task.detached { [weak self] in
+            guard let self else { return }
             guard let dominantColor = self.extractDominantColor(from: frame) else { return }
             
             await MainActor.run {
@@ -33,7 +44,7 @@ final class HomeKitSyncEngine: NSObject, ObservableObject {
     }
     
     private func updateLights(to color: UIColor) {
-        guard let primaryHome = homeManager.primaryHome else { return }
+        guard let primaryHome = homeManager?.primaryHome else { return }
         
         for accessory in primaryHome.accessories {
             for service in accessory.services where service.serviceType == HMServiceTypeLightbulb {
@@ -63,7 +74,6 @@ final class HomeKitSyncEngine: NSObject, ObservableObject {
     }
     
     /// Extremely naive dominant color extraction (just center pixel for speed).
-    /// In production, use CoreImage K-Means or CIAreaAverage.
     nonisolated private func extractDominantColor(from image: UIImage) -> UIColor? {
         guard let cgImage = image.cgImage else { return nil }
         

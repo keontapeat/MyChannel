@@ -5,6 +5,8 @@ import SwiftUI
 /// event in Firestore so share counts are tracked.
 struct ProfessionalShareSheet: View {
     let video: Video
+    var engagementStore: FlickEngagementStore = .flicks
+    var onShareRecorded: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
 
     /// Public, shareable universal link for a flick.
@@ -21,7 +23,13 @@ struct ProfessionalShareSheet: View {
 
     private func recordShare() {
         Task {
-            try? await ShortsFirestoreService.shared.recordShare(flickId: video.id)
+            try? await ShortsFirestoreService.shared.recordShare(
+                flickId: video.id,
+                engagementStore: engagementStore
+            )
+            await MainActor.run {
+                onShareRecorded?()
+            }
         }
     }
 }

@@ -27,6 +27,14 @@ struct VideoPlaybackQueue: Equatable {
     var hasPrevious: Bool { index > 0 }
     var hasNext: Bool { index + 1 < videos.count }
 
+    /// Next item, skipping videos that are not on disk when the device is offline.
+    func nextPlayable(isConnected: Bool, isAvailableOffline: (String) -> Bool) -> Video? {
+        let start = index + 1
+        guard start < videos.count else { return nil }
+        if isConnected { return videos[start] }
+        return videos[start...].first { isAvailableOffline($0.id) }
+    }
+
     mutating func set(queue: [Video], startingAt video: Video) {
         if queue.isEmpty {
             videos = [video]

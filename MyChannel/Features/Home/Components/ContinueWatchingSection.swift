@@ -244,10 +244,9 @@ struct HomeContinueWatchingCard: View {
                     .videoTitleSlot(width: 180)
                 
                 // Channel
-                Text(item.video.creator.displayName)
+                LiveCreatorName(creatorId: item.video.creator.id, fallback: item.video.creator.displayName)
                     .font(.system(size: 11, weight: .regular))
                     .foregroundColor(.secondary)
-                    .lineLimit(1)
                     .frame(width: 180, alignment: .leading)
             }
         }

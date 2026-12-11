@@ -30,6 +30,7 @@ struct ChannelMembershipView: View {
         let id: String
         let name: String
         let priceDisplay: String
+        let priceCents: Int
         let iapProductId: String
         let color: Color
         let badge: String
@@ -40,6 +41,7 @@ struct ChannelMembershipView: View {
                 id: "supporter",
                 name: "Supporter",
                 priceDisplay: "$1.99/mo",
+                priceCents: 199,
                 iapProductId: "com.mychannel.membership.supporter",
                 color: .blue,
                 badge: "🔵",
@@ -49,6 +51,7 @@ struct ChannelMembershipView: View {
                 id: "fan",
                 name: "Fan",
                 priceDisplay: "$4.99/mo",
+                priceCents: 499,
                 iapProductId: "com.mychannel.membership.fan",
                 color: .purple,
                 badge: "💜",
@@ -58,6 +61,7 @@ struct ChannelMembershipView: View {
                 id: "superfan",
                 name: "Superfan",
                 priceDisplay: "$9.99/mo",
+                priceCents: 999,
                 iapProductId: "com.mychannel.membership.superfan",
                 color: Color(red: 1, green: 0.75, blue: 0),
                 badge: "⭐️",
@@ -150,7 +154,7 @@ struct ChannelMembershipView: View {
                     .accessibilityLabel("Join \(tier.name) membership for \(tier.priceDisplay)")
                 }
 
-                Text("Recurring billing • Cancel anytime • Creators receive 70%")
+                Text("Recurring billing • Cancel anytime • Creators receive 90% of what Apple pays")
                     .font(.system(size: 11))
                     .foregroundColor(AppTheme.Colors.textTertiary)
                     .multilineTextAlignment(.center)
@@ -282,7 +286,7 @@ struct ChannelMembershipView: View {
                           productIds.contains(transaction.productID),
                           let tier = tiers.first(where: { $0.iapProductId == transaction.productID })
                     else { continue }
-                    await recordMembership(tier: tier)
+                    await recordMembership(tier: tier, grossCents: tier.priceCents)
                     restoredTier = tier
                 }
                 isProcessing = false
@@ -310,7 +314,7 @@ struct ChannelMembershipView: View {
                 guard let product = products.first else {
                     // Never unlock memberships without a verified IAP in Release (3.1.1)
 #if DEBUG
-                    await recordMembership(tier: tier)
+                    await recordMembership(tier: tier, grossCents: tier.priceCents)
                     isProcessing = false
                     showSuccess = true
                     HapticManager.shared.successPattern()
@@ -326,7 +330,8 @@ struct ChannelMembershipView: View {
                 case .success(let verification):
                     switch verification {
                     case .verified(let transaction):
-                        await recordMembership(tier: tier)
+                        let grossCents = MoneyMath.cents(fromDollars: NSDecimalNumber(decimal: product.price).doubleValue)
+                        await recordMembership(tier: tier, grossCents: grossCents)
                         await transaction.finish()
                         isProcessing = false
                         showSuccess = true
@@ -345,7 +350,7 @@ struct ChannelMembershipView: View {
                 }
             } catch {
 #if DEBUG
-                await recordMembership(tier: tier)
+                await recordMembership(tier: tier, grossCents: tier.priceCents)
                 isProcessing = false
                 showSuccess = true
                 HapticManager.shared.successPattern()
@@ -358,15 +363,22 @@ struct ChannelMembershipView: View {
         }
     }
 
-    private func recordMembership(tier: MembershipTier) async {
+    private func recordMembership(tier: MembershipTier, grossCents: Int) async {
         #if canImport(FirebaseFirestore)
         let uid = AppState.shared.currentUser?.id ?? ""
         guard !uid.isEmpty else { return }
+        let priceCents = grossCents
+        let creatorCents = MoneyMath.creatorShareAfterAppleCents(grossCents: priceCents)
+        let appleCents = MoneyMath.platformFeeCents(grossCents: priceCents, feePercent: MoneyMath.appleFeePercent)
         let data: [String: Any] = [
             "userId": uid,
             "channelId": channelId,
             "tierId": tier.id,
             "tierName": tier.name,
+            "priceCents": priceCents,
+            "appleFeeCents": appleCents,
+            "creatorShareCents": creatorCents,
+            "platformFeeCents": max(0, priceCents - appleCents - creatorCents),
             "joinedAt": FieldValue.serverTimestamp(),
             "status": "active"
         ]
@@ -374,6 +386,13 @@ struct ChannelMembershipView: View {
             .collection("channel-memberships")
             .document("\(channelId)_\(uid)")
             .setData(data)
+        try? await CreatorPayoutService.shared.recordSettlement(
+            creatorId: channelId,
+            videoId: nil,
+            source: .membership,
+            grossCents: priceCents,
+            detail: tier.name
+        )
         #endif
     }
 }

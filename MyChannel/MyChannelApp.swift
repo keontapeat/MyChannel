@@ -38,6 +38,9 @@ struct MyChannelApp: App {
     @StateObject private var appState: AppState = AppState.shared
     @StateObject private var globalPlayerManager: GlobalVideoPlayerManager = GlobalVideoPlayerManager.shared
     @ObservedObject private var settingsService: SettingsService = SettingsService.shared
+
+    /// Controls the Guideline 4.5.4 notification primer sheet.
+    @State private var showNotificationPrimer = false
     
     init() {
         let initStartTime = Date()
@@ -52,8 +55,6 @@ struct MyChannelApp: App {
         setupAppearance()
         configureAudioSession()
         
-        // Force onboarding to be completed - we don't want onboarding flow anymore
-        UserDefaults.standard.set(true, forKey: "didCompleteOnboarding")
         
         // 🔥 DEFERRED: Move all heavy operations to background
         Task { @MainActor in
@@ -106,6 +107,19 @@ struct MyChannelApp: App {
                         LazyServiceManager.shared.printStatistics()
                     }
                     
+                    // 🔒 ATT: Request on first appearance as a fallback for cases where
+                    // scenePhase starts at .active without firing onChange (Guideline 5.1.2(i)).
+                    // A 2-second delay ensures the splash/onboarding UI is visible before
+                    // the system dialog appears, satisfying Apple's UX requirement.
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                        if TrackingTransparencyService.shared.shouldPrompt {
+                            _ = await TrackingTransparencyService.shared.requestAuthorization()
+                        } else {
+                            await TrackingTransparencyService.shared.finalizeAdsIfNeeded()
+                        }
+                    }
+                    
                     // Performance monitoring — MainThreadHangDetector stub available in
                     // Core/Performance/MainThreadHangDetector.swift (add to Xcode target first).
                     #if DEBUG
@@ -134,7 +148,25 @@ struct MyChannelApp: App {
                     }
                 }
                 .onChange(of: authManager.isAuthenticated) { isAuth in
+                    if isAuth {
+                        // Guideline 4.5.4: Show a primer sheet that explains WHY we need
+                        // notifications before the OS system dialog appears. The system
+                        // dialog is shown only after the user taps "Turn on Notifications"
+                        // in the primer, ensuring informed, explicit consent.
+                        Task {
+                            let status = await PushNotificationService.shared.getAuthorizationStatus()
+                            if status == .notDetermined {
+                                await MainActor.run { showNotificationPrimer = true }
+                            }
+                        }
+                    }
                     if !isAuth { appState.clearUser() }
+                }
+                .sheet(isPresented: $showNotificationPrimer) {
+                    NotificationPermissionPrimerView {
+                        showNotificationPrimer = false
+                        _ = await PushNotificationService.shared.requestNotificationPermissions()
+                    }
                 }
                 .onChange(of: scenePhase) { _ in
                     print("🎬 [MyChannelApp] ScenePhase changed to \(scenePhase)")
@@ -143,7 +175,9 @@ struct MyChannelApp: App {
                     Task { @MainActor in
                         switch scenePhase {
                         case .active:
-                            LiveTVManager.shared.onAppBecameActive()
+                            if AppConfig.Features.enableLiveTV {
+                                LiveTVManager.shared.onAppBecameActive()
+                            }
                             // Stop background audio play — main player resumes
                             if BackgroundPlayService.shared.currentlyPlayingInBackground != nil {
                                 BackgroundPlayService.shared.stopBackgroundPlay()
@@ -152,9 +186,13 @@ struct MyChannelApp: App {
                             // Must fire after app is active and first screen is visible.
                             if TrackingTransparencyService.shared.shouldPrompt {
                                 _ = await TrackingTransparencyService.shared.requestAuthorization()
+                            } else {
+                                await TrackingTransparencyService.shared.finalizeAdsIfNeeded()
                             }
                         case .background:
-                            LiveTVManager.shared.onAppEnteredBackground()
+                            if AppConfig.Features.enableLiveTV {
+                                LiveTVManager.shared.onAppEnteredBackground()
+                            }
                             // Schedule next background refresh
                             BackgroundFetchService.shared.scheduleAppRefresh()
                             // Start audio-only background play if enabled & playing

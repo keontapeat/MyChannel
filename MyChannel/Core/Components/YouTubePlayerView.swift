@@ -8,6 +8,10 @@ struct YouTubePlayerView: UIViewRepresentable {
     var startTime: Int = 0
     var muted: Bool = false
     var showControls: Bool = true
+    /// Muted hero previews on movie detail; off for fullscreen trailers.
+    var loopsVideo: Bool = false
+    /// Direct `/embed` load fixes YouTube 152 (missing app Referer) on WKWebView.
+    var preferDirectEmbed: Bool = true
     /// Fired when YouTube's IFrame player reports it cannot play the video
     /// (e.g. embedding disabled, removed, or region/age restricted). The `Int`
     /// is the raw IFrame API error code: 2 (bad param), 5 (HTML5 error),
@@ -43,11 +47,15 @@ struct YouTubePlayerView: UIViewRepresentable {
         applyCornerRadius(to: webView)
 
         context.coordinator.webView = webView
-        context.coordinator.loadHTMLIfNeeded(for: videoID,
-                                             autoplay: autoplay,
-                                             startTime: startTime,
-                                             muted: muted,
-                                             showControls: showControls)
+        context.coordinator.loadIfNeeded(
+            for: videoID,
+            autoplay: autoplay,
+            startTime: startTime,
+            muted: muted,
+            showControls: showControls,
+            loopsVideo: loopsVideo,
+            preferDirectEmbed: preferDirectEmbed
+        )
         return webView
     }
 
@@ -73,11 +81,15 @@ struct YouTubePlayerView: UIViewRepresentable {
         applyCornerRadius(to: webView)
 
         if context.coordinator.loadedVideoID != videoID {
-            context.coordinator.loadHTMLIfNeeded(for: videoID,
-                                                 autoplay: autoplay,
-                                                 startTime: startTime,
-                                                 muted: muted,
-                                                 showControls: showControls)
+            context.coordinator.loadIfNeeded(
+                for: videoID,
+                autoplay: autoplay,
+                startTime: startTime,
+                muted: muted,
+                showControls: showControls,
+                loopsVideo: loopsVideo,
+                preferDirectEmbed: preferDirectEmbed
+            )
             return
         }
 
@@ -136,6 +148,36 @@ struct YouTubePlayerView: UIViewRepresentable {
             }
         }
 
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+        ) {
+            guard let url = navigationAction.request.url else {
+                decisionHandler(.allow)
+                return
+            }
+            let host = url.host?.lowercased() ?? ""
+            // Keep playback inside the app — don't hand off to Safari or the YouTube app.
+            if navigationAction.navigationType == .linkActivated {
+                decisionHandler(.cancel)
+                return
+            }
+            if host.contains("youtube.com") || host.contains("youtube-nocookie.com") {
+                if url.path.hasPrefix("/watch") && navigationAction.navigationType == .linkActivated {
+                    decisionHandler(.cancel)
+                    return
+                }
+                decisionHandler(.allow)
+                return
+            }
+            if host == "itunes.apple.com" || host.contains("apps.apple.com") {
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(.allow)
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             // Ensure autoplay/mute applied when load completes
             let js = """
@@ -149,33 +191,54 @@ struct YouTubePlayerView: UIViewRepresentable {
             webView.evaluateJavaScript(js, completionHandler: nil)
         }
 
-        func loadHTMLIfNeeded(for videoID: String,
-                              autoplay: Bool,
-                              startTime: Int,
-                              muted: Bool,
-                              showControls: Bool) {
+        func loadIfNeeded(
+            for videoID: String,
+            autoplay: Bool,
+            startTime: Int,
+            muted: Bool,
+            showControls: Bool,
+            loopsVideo: Bool,
+            preferDirectEmbed: Bool
+        ) {
             guard let webView else { return }
             loadedVideoID = videoID
 
             ensureAudioSessionIfNeeded(autoplay: autoplay, muted: muted, showControls: showControls)
 
-            // Build minimal HTML that uses the official IFrame API and controls playback reliably
+            let origin = YouTubeEmbedConfiguration.embedderOrigin
+            let start = max(0, startTime)
+
+            if preferDirectEmbed {
+                let embedURL = YouTubeEmbedConfiguration.embedURL(
+                    videoID: videoID,
+                    autoplay: autoplay,
+                    startTime: start,
+                    muted: muted || (autoplay && !showControls),
+                    showControls: showControls,
+                    loops: loopsVideo
+                )
+                webView.load(YouTubeEmbedConfiguration.loadRequest(for: embedURL))
+                return
+            }
+
+            // IFrame API path — hero loops and JS-driven mute/unmute.
             let controls = showControls ? 1 : 0
-            let loop = 1
+            let loop = loopsVideo ? 1 : 0
             let playsinline = 1
             let fs = 0
             let modest = 1
             let rel = 0
-            let start = max(0, startTime)
             let auto = autoplay ? 1 : 0
             let initialMuteJS = muted ? "try{player.mute();}catch(e){}" : "try{player.unMute();}catch(e){}"
             let initialPlayJS = autoplay ? "try{player.playVideo();}catch(e){}" : ""
+            let playlistLine = loopsVideo ? "'playlist': '\(videoID)'," : ""
 
             let html = """
             <!DOCTYPE html>
             <html>
             <head>
               <meta name="viewport" content="initial-scale=1, maximum-scale=1, user-scalable=no, width=device-width">
+              <meta name="referrer" content="strict-origin-when-cross-origin">
               <style>
                 html, body { margin:0; padding:0; background-color:#000; height:100%; overflow:hidden; }
                 #player { position:absolute; top:0; left:0; width:100%; height:100%; }
@@ -203,8 +266,10 @@ struct YouTubePlayerView: UIViewRepresentable {
                       'modestbranding': \(modest),
                       'color': 'white',
                       'loop': \(loop),
-                      'playlist': '\(videoID)',
-                      'start': \(start)
+                      \(playlistLine)
+                      'start': \(start),
+                      'origin': '\(origin)',
+                      'enablejsapi': 1
                     },
                     events: {
                       'onReady': onPlayerReady,
@@ -229,7 +294,7 @@ struct YouTubePlayerView: UIViewRepresentable {
             </html>
             """
 
-            webView.loadHTMLString(html, baseURL: URL(string: "https://www.youtube.com"))
+            webView.loadHTMLString(html, baseURL: YouTubeEmbedConfiguration.embedderBaseURL)
         }
 
         private func ensureAudioSessionIfNeeded(autoplay: Bool, muted: Bool, showControls: Bool) {

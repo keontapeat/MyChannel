@@ -56,6 +56,8 @@ struct PlaylistTrack: Identifiable, Codable {
     let addedAt: Date
     let addedBy: String? // For collaborative playlists
     var isDownloaded: Bool = false
+    /// Last known playable URL (preview or creator upload).
+    var previewURL: String? = nil
 }
 
 // MARK: - Playlist Service
@@ -71,10 +73,30 @@ final class PlaylistService: ObservableObject {
     
     private let playlistsKey = "user_playlists"
     private let likedSongsKey = "liked_songs"
+    private let recentlyPlayedKey = "music.recently_played.v1"
     
     private init() {
         loadPlaylists()
         loadLikedSongs()
+        loadRecentlyPlayed()
+    }
+
+    func recordRecentlyPlayed(_ track: PlaylistTrack) {
+        recentlyPlayed.removeAll { $0.id == track.id }
+        recentlyPlayed.insert(track, at: 0)
+        recentlyPlayed = Array(recentlyPlayed.prefix(40))
+        if let data = try? JSONEncoder().encode(recentlyPlayed) {
+            UserDefaults.standard.set(data, forKey: recentlyPlayedKey)
+        }
+    }
+
+    func loadRecentlyPlayed() {
+        guard let data = UserDefaults.standard.data(forKey: recentlyPlayedKey),
+              let decoded = try? JSONDecoder().decode([PlaylistTrack].self, from: data) else {
+            recentlyPlayed = []
+            return
+        }
+        recentlyPlayed = decoded
     }
     
     // MARK: - Playlist CRUD

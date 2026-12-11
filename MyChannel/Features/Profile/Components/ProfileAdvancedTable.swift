@@ -42,7 +42,7 @@ final class AdvancedAnalyticsStore: ObservableObject {
     func avgWatchTime(for videoId: String) -> TimeInterval? { analytics[videoId]?.avgViewDuration }
     func revenue(for videoId: String, viewCount: Int) -> Double? {
         guard let rpm = analytics[videoId]?.rpm else { return nil }
-        return rpm * Double(viewCount) / 1000.0
+        return rpm * Double(viewCount) / 1000.0 * AdPolicy.creatorRevenueSharePercent
     }
 
     // MARK: - Display formatters

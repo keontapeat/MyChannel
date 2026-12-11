@@ -42,32 +42,41 @@ export default function CustomizationClient() {
   const [saved, setSaved] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [uploadingBanner, setUploadingBanner] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const avatarRef = useRef<HTMLInputElement>(null);
   const bannerRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const uid = auth?.currentUser?.uid;
-    if (!uid) { setLoading(false); return; }
     let cancelled = false;
-
-    getDoc(doc(db, 'users', uid)).then((snap) => {
-      if (!cancelled && snap.exists()) {
-        const d = snap.data();
-        setData({
-          displayName: d.displayName ?? '',
-          username: d.username ?? '',
-          bio: d.bio ?? '',
-          profileImageURL: d.profileImageURL ?? '',
-          bannerImageURL: d.bannerImageURL ?? '',
-          website: d.socialLinks?.website ?? '',
-          twitter: d.socialLinks?.twitter ?? '',
-          instagram: d.socialLinks?.instagram ?? '',
-        });
+    const unsub = auth?.onAuthStateChanged?.((user) => {
+      const uid = user?.uid;
+      if (!uid) {
+        if (!cancelled) { setLoading(false); setLoaded(false); }
+        return;
       }
-      if (!cancelled) setLoading(false);
-    }).catch(() => { if (!cancelled) setLoading(false); });
-
-    return () => { cancelled = true; };
+      getDoc(doc(db, 'users', uid)).then((snap) => {
+        if (cancelled) return;
+        if (snap.exists()) {
+          const d = snap.data();
+          setData({
+            displayName: d.displayName ?? '',
+            username: d.username ?? '',
+            bio: d.bio ?? '',
+            profileImageURL: d.profileImageURL ?? '',
+            bannerImageURL: d.bannerImageURL ?? '',
+            website: d.socialLinks?.website ?? '',
+            twitter: d.socialLinks?.twitter ?? '',
+            instagram: d.socialLinks?.instagram ?? '',
+          });
+          setLoaded(true);
+        }
+        setLoading(false);
+      }).catch(() => { if (!cancelled) setLoading(false); });
+    });
+    return () => {
+      cancelled = true;
+      if (typeof unsub === 'function') unsub();
+    };
   }, []);
 
   const uploadImage = async (file: File, path: string, field: 'profileImageURL' | 'bannerImageURL') => {
@@ -104,7 +113,7 @@ export default function CustomizationClient() {
 
   const handleSave = async () => {
     const uid = auth?.currentUser?.uid;
-    if (!uid) return;
+    if (!uid || !loaded) return;
     setSaving(true);
     try {
       await updateDoc(doc(db, 'users', uid), {

@@ -283,29 +283,26 @@ class AdvancedAnalyticsService: ObservableObject {
             let allVideos = await VideoFirestoreService.shared.fetchVideosByCreator(creatorId: creatorId, limit: 100)
             let realTotalViews = allVideos.reduce(0) { $0 + $1.viewCount }
             let realSubscribers = await MainActor.run { AppState.shared.currentUser?.subscriberCount ?? 0 }
-            let realWatchTimeSeconds = allVideos.reduce(0.0) { $0 + ($1.duration * 0.3 * Double($1.viewCount)) }
             let avgViewsPerVideo = allVideos.isEmpty ? 0.0 : Double(realTotalViews) / Double(allVideos.count)
-            let estimatedCPM = 2.0 // $2 per 1000 views
-            let estimatedRevenue = Double(realTotalViews) / 1000.0 * estimatedCPM
             let topVideoIds = allVideos.sorted { $0.viewCount > $1.viewCount }.prefix(5).map { $0.id }
-            
+
             let analytics = ChannelAnalytics(
                 totalViews: realTotalViews,
                 totalSubscribers: realSubscribers,
                 totalVideos: allVideos.count,
-                totalWatchTime: realWatchTimeSeconds,
-                totalRevenue: estimatedRevenue,
+                totalWatchTime: 0,
+                totalRevenue: 0,
                 averageViewsPerVideo: avgViewsPerVideo,
                 subscriberGrowthRate: 0,
                 topPerformingVideos: Array(topVideoIds),
                 viewsByCountry: [:],
                 viewsByAge: [:],
                 viewsByGender: [:],
-                revenueBySource: estimatedRevenue > 0 ? ["Ad Revenue": estimatedRevenue] : [:],
+                revenueBySource: [:],
                 period: .last30Days
             )
             await MainActor.run { self.channelAnalytics = analytics }
-            print("📊 [AdvancedAnalytics] Fallback: \(allVideos.count) videos, \(realTotalViews) views, $\(String(format: "%.2f", estimatedRevenue)) est. revenue")
+            print("📊 [AdvancedAnalytics] Fallback: \(allVideos.count) videos, \(realTotalViews) views")
             return analytics
         }
     }
@@ -342,22 +339,20 @@ class AdvancedAnalyticsService: ObservableObject {
             // 🔥 FIX: Use REAL Firestore video data instead of sampleVideos
             let realVideos = await VideoFirestoreService.shared.fetchVideosByCreator(creatorId: creatorId, limit: 50)
             let analytics = realVideos.map { video in
-                let estimatedCPM = 2.0
-                let revenue = Double(video.viewCount) / 1000.0 * estimatedCPM
                 let engRate = video.viewCount > 0 ? Double(video.likeCount + video.commentCount) / Double(video.viewCount) * 100 : 0
                 return VideoAnalytics(
                     videoId: video.id,
                     views: video.viewCount,
-                    uniqueViews: Int(Double(video.viewCount) * 0.8),
+                    uniqueViews: 0,
                     likes: video.likeCount,
                     dislikes: video.dislikeCount,
                     comments: video.commentCount,
                     shares: 0,
-                    watchTime: video.duration * 0.3 * Double(video.viewCount),
-                    averageWatchTime: video.duration * 0.3,
+                    watchTime: 0,
+                    averageWatchTime: 0,
                     clickThroughRate: 0,
                     engagementRate: engRate,
-                    revenue: revenue
+                    revenue: 0
                 )
             }
             let enhanced = await addAIInsights(to: analytics)
@@ -372,26 +367,17 @@ class AdvancedAnalyticsService: ObservableObject {
     func getAudienceInsights(for creatorId: String) async throws -> EnhancedAudienceInsights {
         
         let insights = EnhancedAudienceInsights(
-            totalAudienceSize: Int.random(in: 10000...100000),
-            activeViewers: Int.random(in: 1000...10000),
-            engagementRate: Double.random(in: 5...25),
-            averageSessionDuration: TimeInterval.random(in: 300...1800),
-            returningViewerPercentage: Double.random(in: 60...85),
-            newViewerPercentage: Double.random(in: 15...40),
-            peakViewingHours: [18, 19, 20, 21],
-            topInterests: ["Technology", "Gaming", "Education"],
-            audienceGrowthTrend: "Increasing",
-            behaviorPredictions: BehaviorPredictions(
-                churnRisk: 0.15,
-                engagementTrends: "Increasing",
-                retentionForecast: 0.78,
-                growthPotential: 0.92
-            ),
-            engagementOptimization: EngagementOptimization(
-                optimalPostingTimes: ["18:00", "20:00", "22:00"],
-                contentTypeRecommendations: ["Tutorial", "Behind the scenes"],
-                audienceInteractionTips: ["Ask questions in first 15 seconds", "Use trending hashtags"]
-            )
+            totalAudienceSize: 0,
+            activeViewers: 0,
+            engagementRate: 0,
+            averageSessionDuration: 0,
+            returningViewerPercentage: 0,
+            newViewerPercentage: 0,
+            peakViewingHours: [],
+            topInterests: [],
+            audienceGrowthTrend: "Not tracked",
+            behaviorPredictions: nil,
+            engagementOptimization: nil
         )
         
         await MainActor.run {
@@ -409,17 +395,14 @@ class AdvancedAnalyticsService: ObservableObject {
     ) async throws -> AdvancedRevenueAnalytics {
         
         let analytics = AdvancedRevenueAnalytics(
-            totalRevenue: Double.random(in: 1000...10000),
-            creatorShare: Double.random(in: 900...9000),
-            platformFee: Double.random(in: 100...1000),
-            revenueBySource: [
-                RevenueSourceMetric(source: "Ad Revenue", amount: Double.random(in: 500...5000)),
-                RevenueSourceMetric(source: "Memberships", amount: Double.random(in: 200...2000))
-            ],
-            revenueGrowthRate: Double.random(in: -10...50),
-            averageRevenuePerView: Double.random(in: 0.01...0.05),
-            projectedMonthlyRevenue: Double.random(in: 2000...15000),
-            topRevenueVideos: Array(Video.sampleVideos.prefix(3).map { $0.id })
+            totalRevenue: 0,
+            creatorShare: 0,
+            platformFee: 0,
+            revenueBySource: [],
+            revenueGrowthRate: 0,
+            averageRevenuePerView: 0,
+            projectedMonthlyRevenue: 0,
+            topRevenueVideos: []
         )
         
         await MainActor.run {
@@ -433,30 +416,21 @@ class AdvancedAnalyticsService: ObservableObject {
     
     func generateGrowthPredictions(for creatorId: String) async throws -> GrowthPredictions {
         
+        let windowStart = Date().addingTimeInterval(-30 * 24 * 3600)
+        let windowEnd = Date().addingTimeInterval(30 * 24 * 3600)
+        let empty = AnalyticsGrowthPrediction(
+            from: windowStart,
+            to: windowEnd,
+            currentValue: 0,
+            predictedValue: 0,
+            growthRate: 0
+        )
         let predictions = GrowthPredictions(
-            subscriberGrowthPrediction: AnalyticsGrowthPrediction(
-                from: Date().addingTimeInterval(-30*24*3600),
-                to: Date().addingTimeInterval(30*24*3600),
-                currentValue: Double.random(in: 10000...50000),
-                predictedValue: Double.random(in: 15000...75000),
-                growthRate: Double.random(in: 10...50)
-            ),
-            viewGrowthPrediction: AnalyticsGrowthPrediction(
-                from: Date().addingTimeInterval(-30*24*3600),
-                to: Date().addingTimeInterval(30*24*3600),
-                currentValue: Double.random(in: 100000...500000),
-                predictedValue: Double.random(in: 150000...750000),
-                growthRate: Double.random(in: 15...60)
-            ),
-            revenueGrowthPrediction: AnalyticsGrowthPrediction(
-                from: Date().addingTimeInterval(-30*24*3600),
-                to: Date().addingTimeInterval(30*24*3600),
-                currentValue: Double.random(in: 1000...5000),
-                predictedValue: Double.random(in: 1500...8000),
-                growthRate: Double.random(in: 20...70)
-            ),
-            confidenceScore: Double.random(in: 0.7...0.95),
-            timeframe: "Next 3 months"
+            subscriberGrowthPrediction: empty,
+            viewGrowthPrediction: empty,
+            revenueGrowthPrediction: empty,
+            confidenceScore: 0,
+            timeframe: "Not tracked"
         )
         
         await MainActor.run {
@@ -621,12 +595,7 @@ class AdvancedAnalyticsService: ObservableObject {
     
     /// Get revenue breakdown by source
     func getRevenueBreakdown(for creatorId: String) -> [String: Double] {
-        // In a real implementation, this would query the backend
-        return [
-            "ads": getTotalRevenue(for: creatorId) * 0.7,
-            "memberships": getTotalRevenue(for: creatorId) * 0.2,
-            "donations": getTotalRevenue(for: creatorId) * 0.1
-        ]
+        return [:]
     }
     
     // MARK: - Computed Properties for Creator Studio
@@ -638,13 +607,12 @@ class AdvancedAnalyticsService: ObservableObject {
     
     /// Views growth percentage
     var viewsGrowth: Double {
-        // Mock calculation - in real implementation, compare with previous period
-        return 12.5
+        return 0
     }
     
     /// Total subscriber count
     var subscriberCount: Int {
-        return realtimeMetrics.newSubscribers + 1250 // Base subscribers + new
+        return realtimeMetrics.newSubscribers
     }
     
     /// New subscribers count
@@ -659,8 +627,7 @@ class AdvancedAnalyticsService: ObservableObject {
     
     /// Revenue growth percentage
     var revenueGrowth: Double {
-        // Mock calculation - in real implementation, compare with previous period
-        return 8.3
+        return 0
     }
     
     /// Total watch time in hours
@@ -670,8 +637,7 @@ class AdvancedAnalyticsService: ObservableObject {
     
     /// Watch time growth percentage
     var watchTimeGrowth: Double {
-        // Mock calculation - in real implementation, compare with previous period
-        return 15.7
+        return 0
     }
 
     private func calculatePerformanceScore(_ video: VideoAnalytics) -> Double {

@@ -7,7 +7,6 @@ import FirebaseFirestore
 @MainActor
 class HomeViewModel: ObservableObject {
     @Published var miniActive = false
-    @Published var scrollOffset: CGFloat = 0
     @Published var isRefreshing: Bool = false
     
     // Routing state
@@ -34,13 +33,14 @@ class HomeViewModel: ObservableObject {
     
     // Featured content
     @Published var featuredContent: [Video] = []
-    @Published var heroVideoIndex: Int = 0
     
     // Stories
     @Published var showingStories: Bool = true
     @Published var assetStories: [AssetStory] = []
     @Published var allAssetStories: [AssetStory] = []
     @Published var presentStoryCreator: Bool = false
+    /// Latest `loadUserStories` request; stale tasks must not overwrite trays.
+    var storiesLoadToken = UUID()
     
     // Filters
     @Published var selectedHomeChip: HomeFilterChip = .all
@@ -64,6 +64,7 @@ class HomeViewModel: ObservableObject {
 
     func fetchFeedVideos(refresh: Bool = false) async {
         guard !isLoadingFeed else { return }
+
         if refresh {
             feedVideos = []
             #if canImport(FirebaseFirestore)
@@ -72,88 +73,35 @@ class HomeViewModel: ObservableObject {
             hasMoreVideos = true
         }
         guard hasMoreVideos else { return }
-        
+
         isLoadingFeed = true
         defer { isLoadingFeed = false }
-        
+
         #if canImport(FirebaseFirestore)
         do {
+            let pageSize = feedVideos.isEmpty ? 50 : 24
             var query: Query = Firestore.firestore().collection("videos")
                 .whereField("isPublic", isEqualTo: true)
                 .order(by: "createdAt", descending: true)
-                .limit(to: 10)
+                .limit(to: pageSize)
             
             if let lastDoc = lastDocument {
                 query = query.start(afterDocument: lastDoc)
             }
             
             let snap = try await query.getDocuments()
-            if snap.documents.count < 10 {
+            if snap.documents.count < pageSize {
                 hasMoreVideos = false
             }
             lastDocument = snap.documents.last
             
             var newVideos: [Video] = []
             for doc in snap.documents {
-                let d = doc.data()
-                
-                // Construct basic creator info if needed
-                let creatorId = d["userId"] as? String ?? ""
-                let embeddedName = d["creatorDisplayName"] as? String ?? d["creatorName"] as? String ?? "Creator"
-                let creator = User(
-                    id: creatorId,
-                    username: d["creatorUsername"] as? String ?? "user",
-                    displayName: embeddedName,
-                    email: "",
-                    profileImageURL: d["creatorProfileImage"] as? String ?? d["creatorAvatarURL"] as? String,
-                    bannerImageURL: nil,
-                    bio: nil,
-                    subscriberCount: 0,
-                    videoCount: 0,
-                    isVerified: (d["creatorVerified"] as? Bool) ?? false,
-                    isCreator: true,
-                    createdAt: Date()
-                )
-                
-                let rawVideoUrl = (d["videoUrl"] as? String) ?? (d["videoURL"] as? String) ?? ""
-                let video = Video(
-                    id: doc.documentID,
-                    title: d["title"] as? String ?? "",
-                    description: d["description"] as? String ?? "",
-                    thumbnailURL: d["thumbnailUrl"] as? String ?? d["thumbnailURL"] as? String ?? "",
-                    videoURL: rawVideoUrl,
-                    duration: (d["duration"] as? Double) ?? 0,
-                    viewCount: (d["viewCount"] as? Int) ?? 0,
-                    likeCount: (d["likeCount"] as? Int) ?? 0,
-                    creator: creator,
-                    category: VideoCategory(rawValue: d["category"] as? String ?? "") ?? .entertainment,
-                    tags: (d["tags"] as? [String]) ?? [],
-                    isPublic: true,
-                    visibility: .public
-                )
+                guard let video = Self.videoFromPublicFirestoreDocument(doc) else { continue }
                 newVideos.append(video)
             }
             
-            // 🔥 Phase 112: Feed Autopilot Reranking
-            if let currentUserId = AuthenticationManager.shared.currentUser?.id {
-                if let rerankedSlots = try? await FeedAutopilotService.shared.rerank(
-                    currentFeed: newVideos.enumerated().map { FeedSlot(id: $0.element.id, position: $0.offset, predictedSatisfaction: 0.5, source: .personalized) },
-                    userId: currentUserId
-                ) {
-                    let videoDict = Dictionary(uniqueKeysWithValues: newVideos.map { ($0.id, $0) })
-                    newVideos = rerankedSlots.compactMap { videoDict[$0.id] }
-                }
-                
-                // Phase 111: Session Graph Recommendations — boost recommended
-                // videos to the top of this batch (stable within each group).
-                try? await SessionGraphRecommenderService.shared.recommend(userId: currentUserId, count: 5)
-                let recommendedIds = Set(SessionGraphRecommenderService.shared.recommendations.map { $0.id })
-                if !recommendedIds.isEmpty {
-                    let recommended = newVideos.filter { recommendedIds.contains($0.id) }
-                    let rest = newVideos.filter { !recommendedIds.contains($0.id) }
-                    newVideos = recommended + rest
-                }
-            }
+            newVideos = await applyFeedPersonalization(to: newVideos)
             
             self.feedVideos.append(contentsOf: newVideos.filter { newVideo in
                 !self.feedVideos.contains(where: { $0.id == newVideo.id })
@@ -162,5 +110,141 @@ class HomeViewModel: ObservableObject {
             print("🚨 [HomeViewModel] Error fetching feed videos: \(error)")
         }
         #endif
+    }
+
+    #if canImport(FirebaseFirestore)
+    private static func videoFromPublicFirestoreDocument(_ doc: DocumentSnapshot) -> Video? {
+        let d = doc.data() ?? [:]
+        let rawVideoUrl = ((d["videoUrl"] as? String) ?? (d["videoURL"] as? String) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawVideoUrl.isEmpty else { return nil }
+
+        let creatorId = d["userId"] as? String ?? ""
+        let embeddedName = d["creatorDisplayName"] as? String ?? d["creatorName"] as? String ?? "Creator"
+        let creator = User(
+            id: creatorId,
+            username: LiveProfileIdentity.shared.username(for: creatorId, fallback: d["creatorUsername"] as? String ?? "user"),
+            displayName: LiveProfileIdentity.shared.displayName(for: creatorId, fallback: embeddedName),
+            email: "",
+            profileImageURL: LiveProfileIdentity.shared.imageURL(for: creatorId, fallback: d["creatorProfileImage"] as? String ?? d["creatorAvatarURL"] as? String),
+            bannerImageURL: nil,
+            bio: nil,
+            subscriberCount: 0,
+            videoCount: 0,
+            isVerified: (d["creatorVerified"] as? Bool) ?? false,
+            isCreator: true,
+            createdAt: Date()
+        )
+
+        let createdAt = (d["createdAt"] as? Timestamp)?.dateValue() ?? Date()
+        return Video(
+            id: doc.documentID,
+            title: d["title"] as? String ?? "",
+            description: d["description"] as? String ?? "",
+            thumbnailURL: d["thumbnailUrl"] as? String ?? d["thumbnailURL"] as? String ?? "",
+            videoURL: rawVideoUrl,
+            duration: (d["duration"] as? Double) ?? 0,
+            viewCount: (d["viewCount"] as? Int) ?? 0,
+            likeCount: (d["likeCount"] as? Int) ?? 0,
+            createdAt: createdAt,
+            creator: creator,
+            category: VideoCategory(rawValue: d["category"] as? String ?? "") ?? .entertainment,
+            tags: (d["tags"] as? [String]) ?? [],
+            isPublic: true,
+            visibility: .public,
+            isLiveStream: (d["isLiveStream"] as? Bool) ?? false
+        )
+    }
+    #endif
+
+    private func applyFeedPersonalization(to videos: [Video]) async -> [Video] {
+        var newVideos = videos
+        guard let currentUserId = AuthenticationManager.shared.currentUser?.id else { return newVideos }
+
+        if let rerankedSlots = try? await FeedAutopilotService.shared.rerank(
+            currentFeed: newVideos.enumerated().map { FeedSlot(id: $0.element.id, position: $0.offset, predictedSatisfaction: 0.5, source: .personalized) },
+            userId: currentUserId
+        ) {
+            let videoDict = Dictionary(uniqueKeysWithValues: newVideos.map { ($0.id, $0) })
+            newVideos = rerankedSlots.compactMap { videoDict[$0.id] }
+        }
+
+        try? await SessionGraphRecommenderService.shared.recommend(userId: currentUserId, count: 5)
+        let recommendedIds = Set(SessionGraphRecommenderService.shared.recommendations.map { $0.id })
+        guard !recommendedIds.isEmpty else { return newVideos }
+        let recommended = newVideos.filter { recommendedIds.contains($0.id) }
+        let rest = newVideos.filter { !recommendedIds.contains($0.id) }
+        return recommended + rest
+    }
+
+    /// Videos the selected Home chip should show. All keeps the full catalog.
+    func videos(for chip: HomeFilterChip, history: [WatchHistoryItem]) -> [Video] {
+        switch chip {
+        case .all:
+            return feedVideos
+        case .music:
+            return feedVideos.filter { $0.category == .music }
+        case .gaming:
+            return feedVideos.filter { $0.category == .gaming }
+        case .news:
+            return feedVideos.filter { $0.category == .news }
+        case .live:
+            return feedVideos.filter { $0.isLiveStream }
+        case .recentlyUploaded:
+            return feedVideos.sorted { $0.createdAt > $1.createdAt }
+        case .watched:
+            return watchedVideos(history: history)
+        case .newToYou:
+            let seen = Set(history.map(\.contentId))
+            return feedVideos.filter { !seen.contains($0.id) }
+        }
+    }
+
+    private func watchedVideos(history: [WatchHistoryItem]) -> [Video] {
+        let items = history.filter { $0.contentType == .video }
+        let byId = Dictionary(uniqueKeysWithValues: feedVideos.map { ($0.id, $0) })
+        return items.map { item in
+            if let match = byId[item.contentId] { return match }
+            let creator = User(
+                id: item.creatorId,
+                username: item.creatorName,
+                displayName: item.creatorName,
+                email: ""
+            )
+            return Video(
+                id: item.contentId,
+                title: item.title,
+                description: "",
+                thumbnailURL: item.thumbnailURL,
+                videoURL: "",
+                duration: item.duration,
+                viewCount: 0,
+                likeCount: 0,
+                creator: creator,
+                category: .entertainment
+            )
+        }
+    }
+}
+
+/// Keeps the heavy Home catalog `.task` from re-running every time the user
+/// switches filter chips away from All and back (SwiftUI tears down `if` branches).
+@MainActor
+final class HomeCatalogLoader: ObservableObject {
+    var hasPerformedInitialLoad = false
+    var hasLoadedPublicFeed = false
+}
+
+/// Header chrome only. Home itself does not read this, so a scroll
+/// does not rebuild the feed.
+@MainActor
+final class HomeChromeOffset: ObservableObject {
+    @Published private(set) var showsBarBackground = false
+
+    func update(_ raw: CGFloat) {
+        let shows = raw > 50
+        if shows != showsBarBackground {
+            showsBarBackground = shows
+        }
     }
 }

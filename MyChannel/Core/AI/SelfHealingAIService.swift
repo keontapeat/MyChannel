@@ -53,7 +53,6 @@ final class SelfHealingAIService: ObservableObject {
     @Published private(set) var status: SelfHealingAIStatus = .placeholder
     
     private var monitorTimer: Timer?
-    private var learningBoost: Double = 0
     
     private init() {}
     
@@ -62,13 +61,17 @@ final class SelfHealingAIService: ObservableObject {
         var bootstrap = status
         bootstrap.isOnline = true
         bootstrap.lastSelfCheck = Date()
-        bootstrap.currentFocus = SelfHealingAIStatus.focusAreas.randomElement() ?? "Feed ranking"
-        bootstrap.learningRate = 42
-        bootstrap.reliabilityScore = 97
+        if bootstrap.currentFocus.isEmpty {
+            bootstrap.currentFocus = "Waiting for live signals"
+        }
         status = bootstrap
-        simulateCycle()
-        monitorTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.simulateCycle() }
+        monitorTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard var updated = self?.status else { return }
+                updated.isOnline = true
+                updated.lastSelfCheck = Date()
+                self?.status = updated
+            }
         }
     }
     
@@ -90,15 +93,40 @@ final class SelfHealingAIService: ObservableObject {
         status = updated
     }
     
+    /// Replace simulated autopilot numbers with the queues and traffic the owner can act on.
+    func applyLiveContext(openFraud: Int, openFlags: Int, strikeQueue: Int, activeUsers: Int, videoCount: Int) {
+        var updated = status
+        updated.isOnline = true
+        updated.lastSelfCheck = Date()
+        updated.telemetryEvents = max(0, activeUsers)
+        updated.learningRate = 0
+        updated.performanceGain = 0
+        updated.avgLatencySavingsMs = 0
+        updated.reliabilityScore = (openFraud + openFlags + strikeQueue) == 0 ? 100 : max(40, 100 - Double(openFraud * 8 + openFlags * 5 + strikeQueue * 10))
+        if openFraud > 0 {
+            updated.currentFocus = "Fraud review (\(openFraud) open)"
+        } else if openFlags > 0 {
+            updated.currentFocus = "Content flags (\(openFlags) open)"
+        } else if strikeQueue > 0 {
+            updated.currentFocus = "Strike queue (\(strikeQueue))"
+        } else if videoCount == 0 {
+            updated.currentFocus = "Waiting for the first upload"
+        } else if activeUsers == 0 {
+            updated.currentFocus = "No one in the app right now"
+        } else {
+            updated.currentFocus = "Watching \(activeUsers) active users"
+        }
+        status = updated
+    }
+    
     func recordUsageSample(activeUsers: Int, avgLatency: Double) {
         guard activeUsers > 0 else { return }
-        learningBoost = min(25, learningBoost + Double(activeUsers) / 50_000)
         var updated = status
-        updated.telemetryEvents += max(activeUsers / 4, 1)
-        updated.avgLatencySavingsMs = max(0, (10 - avgLatency / 20) + Double.random(in: -0.5...0.5))
-        updated.performanceGain = min(50, updated.performanceGain + Double.random(in: 0.1...0.9))
-        updated.learningRate = min(100, updated.learningRate + learningBoost)
+        updated.telemetryEvents = activeUsers
         updated.lastSelfCheck = Date()
+        if avgLatency > 0 {
+            updated.avgLatencySavingsMs = 0
+        }
         status = updated
     }
     
@@ -109,19 +137,4 @@ final class SelfHealingAIService: ObservableObject {
         status = updated
     }
     
-    private func simulateCycle() {
-        var updated = status
-        updated.isOnline = true
-        updated.currentFocus = SelfHealingAIStatus.focusAreas.randomElement() ?? updated.currentFocus
-        updated.lastSelfCheck = Date()
-        updated.autopatchesLastHour = Int.random(in: 4...12)
-        updated.bugsPatchedToday += updated.autopatchesLastHour
-        updated.performanceGain = min(55, updated.performanceGain + Double.random(in: 0.2...1.1))
-        updated.avgLatencySavingsMs = max(1, updated.avgLatencySavingsMs + Double.random(in: 0.1...0.9))
-        updated.learningRate = min(100, max(updated.learningRate, Double.random(in: 55...95)) + Double.random(in: 0...1.5))
-        updated.telemetryEvents += Int.random(in: 800...2200)
-        updated.reliabilityScore = min(100, updated.reliabilityScore + Double.random(in: 0.05...0.4))
-        status = updated
-        learningBoost = max(0, learningBoost * 0.8)
-    }
 }

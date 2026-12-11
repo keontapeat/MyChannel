@@ -264,4 +264,60 @@ paths:
               latest_updated:
                 type: string
 
+  /live/start:
+    post:
+      operationId: liveControlStart
+      x-google-backend:
+        address: ${live_control_url}
+        path_translation: APPEND_PATH_TO_ADDRESS
+        deadline: 20.0
+      parameters:
+        - in: body
+          name: body
+          required: true
+          schema:
+            type: object
+      responses:
+        '200':
+          description: Live session started
+          schema:
+            type: object
+
+  /live/end:
+    post:
+      operationId: liveControlEnd
+      x-google-backend:
+        address: ${live_control_url}
+        path_translation: APPEND_PATH_TO_ADDRESS
+        deadline: 20.0
+      parameters:
+        - in: body
+          name: body
+          required: true
+          schema:
+            type: object
+      responses:
+        '200':
+          description: Live session ended
+          schema:
+            type: object
+
+  /live/status/{id}:
+    get:
+      operationId: liveControlStatus
+      x-google-backend:
+        address: ${live_control_url}
+        path_translation: APPEND_PATH_TO_ADDRESS
+        deadline: 10.0
+      parameters:
+        - name: id
+          in: path
+          required: true
+          type: string
+      responses:
+        '200':
+          description: Live session status
+          schema:
+            type: object
+
 

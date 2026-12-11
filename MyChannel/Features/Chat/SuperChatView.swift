@@ -193,7 +193,7 @@ struct SuperChatView<Service: LiveChatServiceProtocol & ObservableObject>: View 
                 guard let product = products.first else {
                     // Product not found — only allow free fallback in debug/TestFlight builds
 #if DEBUG
-                    await postSuperChatMessage()
+                    await postSuperChatMessage(grossCents: MoneyMath.cents(fromDollars: selectedAmount))
                     isProcessingPayment = false
                     showingPaymentSuccess = true
 #else
@@ -206,7 +206,8 @@ struct SuperChatView<Service: LiveChatServiceProtocol & ObservableObject>: View 
                 case .success(let verification):
                     switch verification {
                     case .verified(let transaction):
-                        await postSuperChatMessage()
+                        let grossCents = MoneyMath.cents(fromDollars: NSDecimalNumber(decimal: product.price).doubleValue)
+                        await postSuperChatMessage(grossCents: grossCents)
                         await transaction.finish()
                         isProcessingPayment = false
                         showingPaymentSuccess = true
@@ -223,7 +224,7 @@ struct SuperChatView<Service: LiveChatServiceProtocol & ObservableObject>: View 
             } catch {
                 // IAP unavailable — only allow free post in debug/simulator
 #if DEBUG
-                await postSuperChatMessage()
+                await postSuperChatMessage(grossCents: MoneyMath.cents(fromDollars: selectedAmount))
                 isProcessingPayment = false
                 showingPaymentSuccess = true
 #else
@@ -233,16 +234,23 @@ struct SuperChatView<Service: LiveChatServiceProtocol & ObservableObject>: View 
         }
     }
 
-    private func postSuperChatMessage() async {
+    private func postSuperChatMessage(grossCents: Int) async {
+        let sticker = MoneyMath.dollars(fromCents: grossCents)
         let superChatMessage = LiveChatMessage(
             streamId: streamId,
             userId: AppState.shared.currentUser?.id ?? "",
             username: AppState.shared.currentUser?.displayName ?? "User",
             content: message.isEmpty ? "Thanks for the stream!" : message,
             messageType: .superChat,
-            superChatAmount: selectedAmount
+            superChatAmount: sticker
         )
         try? await chatService.sendMessage(superChatMessage)
+        await CreatorSuperChatFirestoreService.shared.recordPurchase(
+            creatorId: streamId,
+            senderName: AppState.shared.currentUser?.displayName ?? "User",
+            grossCents: grossCents,
+            message: message
+        )
     }
 
     private func superChatProductId(for amount: Double) -> String {

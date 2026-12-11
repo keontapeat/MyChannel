@@ -28,9 +28,13 @@ function SearchInner() {
   useEffect(() => {
     const q = initialQuery.trim();
     if (!q) return;
-    setSearchQuery(initialQuery);
-    search(q);
-    userFirestoreService.searchUsers(q, 6).then(setChannels).catch(() => setChannels([]));
+    // Defer state update to avoid synchronous setState-in-effect warning
+    const t = setTimeout(() => {
+      setSearchQuery(initialQuery);
+      search(q);
+      userFirestoreService.searchUsers(q, 6).then(setChannels).catch(() => setChannels([]));
+    }, 0);
+    return () => clearTimeout(t);
   }, [initialQuery, search]);
 
   // Debounced autocomplete as the user types (real backend when configured;

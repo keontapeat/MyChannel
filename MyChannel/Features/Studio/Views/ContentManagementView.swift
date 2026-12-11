@@ -527,7 +527,8 @@ struct ContentManagementView: View {
                     onSelect: { toggleSelection(video.id) },
                     onEdit: { showingVideoEditor = video },
                     onDelete: { deleteVideo(video.id) },
-                    onViewAnalytics: { viewAnalytics(for: video) }
+                    onViewAnalytics: { viewAnalytics(for: video) },
+                    onDuplicate: { duplicateVideo(video) }
                 )
             }
         }
@@ -542,7 +543,8 @@ struct ContentManagementView: View {
                     onSelect: { toggleSelection(video.id) },
                     onEdit: { showingVideoEditor = video },
                     onDelete: { deleteVideo(video.id) },
-                    onViewAnalytics: { viewAnalytics(for: video) }
+                    onViewAnalytics: { viewAnalytics(for: video) },
+                    onDuplicate: { duplicateVideo(video) }
                 )
             }
         }
@@ -640,6 +642,42 @@ struct ContentManagementView: View {
     
     // MARK: - 🔥 NUCLEAR: Actions
     
+    private func duplicateVideo(_ video: Video) {
+        HapticManager.shared.impact(style: .medium)
+        Task {
+            let db = Firestore.firestore()
+            let snap = try? await db.collection("videos").document(video.id).getDocument()
+            var data = snap?.data() ?? [
+                "userId": video.creatorId,
+                "creatorId": video.creatorId,
+                "title": video.title,
+                "description": video.description,
+                "thumbnailURL": video.thumbnailURL,
+                "videoURL": video.videoURL,
+                "duration": video.duration,
+                "category": video.category.rawValue,
+                "tags": video.tags
+            ]
+            let newId = UUID().uuidString
+            data["title"] = "\(video.title) (Copy)"
+            data["viewCount"] = 0
+            data["likeCount"] = 0
+            data["dislikeCount"] = 0
+            data["commentCount"] = 0
+            data["shareCount"] = 0
+            data["isPublic"] = false
+            data["visibility"] = "private"
+            data["status"] = "draft"
+            data["createdAt"] = FieldValue.serverTimestamp()
+            data["updatedAt"] = FieldValue.serverTimestamp()
+            try? await db.collection("videos").document(newId).setData(data)
+            await MainActor.run {
+                HapticManager.shared.notification(type: .success)
+                loadVideos()
+            }
+        }
+    }
+
     private func loadVideos() {
         guard let creatorId = appState.currentUser?.id else {
             print("⚠️ [ContentManagement] No current user ID - cannot load videos")
@@ -748,7 +786,7 @@ struct ContentManagementView: View {
         Task { @MainActor in
             for video in videosToDownload {
                 guard !OfflineDownloadService.shared.hasDownload(videoId: video.id) else { continue }
-                _ = try? await OfflineDownloadService.shared.downloadVideo(video)
+                _ = try? await OfflineDownloadService.shared.downloadVideoResolvingURL(video)
             }
         }
         HapticManager.shared.impact(style: .medium)

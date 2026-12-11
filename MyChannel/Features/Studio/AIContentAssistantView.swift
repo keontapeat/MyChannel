@@ -354,10 +354,16 @@ struct AIContentAssistantView: View {
                 Spacer()
             }
             
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(viewModel.trendingTopics, id: \.self) { topic in
-                        TrendingTopicCard(topic: topic)
+            if viewModel.trendingTopics.isEmpty {
+                Text("Trending topics are not loaded yet.")
+                    .font(.system(size: 14))
+                    .foregroundColor(AppTheme.Colors.textSecondary)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(viewModel.trendingTopics, id: \.self) { topic in
+                            TrendingTopicCard(topic: topic)
+                        }
                     }
                 }
             }
@@ -375,9 +381,15 @@ struct AIContentAssistantView: View {
                 Spacer()
             }
             
-            VStack(spacing: 10) {
-                ForEach(viewModel.bestUploadTimes, id: \.day) { timeSlot in
-                    UploadTimeRow(timeSlot: timeSlot)
+            if viewModel.bestUploadTimes.isEmpty {
+                Text("Best upload times are not recorded yet.")
+                    .font(.system(size: 14))
+                    .foregroundColor(AppTheme.Colors.textSecondary)
+            } else {
+                VStack(spacing: 10) {
+                    ForEach(viewModel.bestUploadTimes, id: \.day) { timeSlot in
+                        UploadTimeRow(timeSlot: timeSlot)
+                    }
                 }
             }
         }

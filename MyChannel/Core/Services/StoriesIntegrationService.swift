@@ -168,7 +168,8 @@ extension AssetStory {
             authorImageName: enhancedStory.creatorAvatarURL,
             creatorId: enhancedStory.creatorId,
             originalStoryId: enhancedStory.id,
-            isCloseFriends: !enhancedStory.isPublic
+            isCloseFriends: !enhancedStory.isPublic,
+            createdAt: enhancedStory.createdAt
         )
     }
 }

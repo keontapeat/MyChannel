@@ -33,6 +33,7 @@ struct SubscriptionVideoCard: View {
                 .frame(maxWidth: .infinity)
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 12))
+                .youtubeDownloadBadge(videoId: video.id)
                 
                 // Top-row badges (LIVE / NEW)
                 VStack {
@@ -173,6 +174,7 @@ struct SubscriptionVideoCard: View {
                 .fill(AppTheme.Colors.surface)
         )
         .contentShape(Rectangle())
+        .youtubeDownloadMenu(for: video)
     }
     
     private func formatDuration(_ seconds: TimeInterval) -> String {

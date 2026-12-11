@@ -26,28 +26,23 @@ final class PlaybackAudioSession {
     static let shared = PlaybackAudioSession()
     private init() {}
 
-    // Canonical playback configuration for a background-capable video app:
-    // exclusive `.playback` (audible to App Store reviewers, plays in background)
-    // with AirPlay + high-quality Bluetooth output routing.
-    private let category: AVAudioSession.Category = .playback
-    private let mode: AVAudioSession.Mode = .moviePlayback
-    private let options: AVAudioSession.CategoryOptions = [.allowAirPlay, .allowBluetoothA2DP]
-
     private var isConfigured = false
     private var isSessionActive = false
 
-    /// Idempotently applies the canonical playback category and activates the
-    /// session. Safe to call from any playback entry point. Redundant calls are
-    /// cheap no-ops; only real changes hit AVAudioSession.
+    /// Idempotently applies a playback category and activates the session.
+    /// Picture in Picture stays impossible until this succeeds.
     @discardableResult
     func activate() -> Bool {
         #if targetEnvironment(simulator)
         return true
         #else
+        if !Thread.isMainThread {
+            return DispatchQueue.main.sync { activate() }
+        }
         let session = AVAudioSession.sharedInstance()
         do {
-            if !isConfigured || session.category != category || session.categoryOptions != options {
-                try session.setCategory(category, mode: mode, options: options)
+            if !isConfigured || session.category != .playback {
+                try applyPlaybackCategory(to: session)
                 isConfigured = true
             }
             if !isSessionActive {
@@ -58,12 +53,36 @@ final class PlaybackAudioSession {
             }
             return true
         } catch {
+            isConfigured = false
+            isSessionActive = false
             #if DEBUG
             print("⚠️ [PlaybackAudioSession] activate failed: \(error.localizedDescription)")
             #endif
             return false
         }
         #endif
+    }
+
+    /// `.moviePlayback` plus Bluetooth options returns OSStatus -50 on this OS.
+    /// Picture in Picture only requires an active `.playback` session, so fall
+    /// back until one configuration is accepted.
+    private func applyPlaybackCategory(to session: AVAudioSession) throws {
+        let attempts: [(AVAudioSession.Mode, AVAudioSession.CategoryOptions)] = [
+            (.moviePlayback, [.allowAirPlay, .allowBluetoothA2DP]),
+            (.moviePlayback, [.allowAirPlay]),
+            (.moviePlayback, []),
+            (.default, [])
+        ]
+        var lastError: Error?
+        for (mode, options) in attempts {
+            do {
+                try session.setCategory(.playback, mode: mode, options: options)
+                return
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError ?? NSError(domain: NSOSStatusErrorDomain, code: -50)
     }
 
     /// Forces the next `activate()` to re-apply the category and re-activate.

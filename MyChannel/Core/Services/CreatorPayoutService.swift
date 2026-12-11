@@ -11,6 +11,50 @@ import Foundation
 import FirebaseFirestore
 #endif
 
+enum CreatorRevenueSource: String, CaseIterable {
+    case ads
+    case tips
+    case superThanks
+    case superChat
+    case superSticker
+    case membership
+    case virtualGift
+    case templateSale
+
+    var title: String {
+        switch self {
+        case .ads: return "Ads"
+        case .tips: return "Tips"
+        case .superThanks: return "Super Thanks"
+        case .superChat: return "Super Chat"
+        case .superSticker: return "Super Stickers"
+        case .membership: return "Memberships"
+        case .virtualGift: return "Gifts"
+        case .templateSale: return "Template sales"
+        }
+    }
+
+    /// True when the fan paid through the App Store.
+    var usesApple: Bool {
+        switch self {
+        case .ads, .templateSale: return false
+        case .tips, .superThanks, .superChat, .superSticker, .membership, .virtualGift: return true
+        }
+    }
+}
+
+struct CreatorLedgerSummary: Equatable {
+    var bySource: [CreatorRevenueSource: Int] = [:]
+    var byVideo: [String: Int] = [:]
+    var creatorCents: Int = 0
+    var appleCents: Int = 0
+    var platformCents: Int = 0
+    var paidOutCents: Int = 0
+    var hitPageLimit: Bool = false
+
+    var netCents: Int { max(0, creatorCents - paidOutCents) }
+}
+
 @MainActor
 final class CreatorPayoutService: ObservableObject {
     static let shared = CreatorPayoutService()
@@ -36,24 +80,106 @@ final class CreatorPayoutService: ObservableObject {
     
     /// Record ad earnings for creator (90% share)
     func recordEarnings(creatorId: String, videoId: String, amount: Double, adType: String) async throws {
-        // Creator gets 90% (platform takes 10%)
-        let creatorShare = amount * 0.90
-        
+        try await recordSettlement(
+            creatorId: creatorId,
+            videoId: videoId,
+            source: .ads,
+            grossCents: MoneyMath.cents(fromDollars: amount),
+            detail: adType
+        )
+    }
+
+    /// Writes one creator-ledger row. Apple sources settle after Apple's fee. Direct sources settle at 90%.
+    func recordSettlement(
+        creatorId: String,
+        videoId: String?,
+        source: CreatorRevenueSource,
+        grossCents: Int,
+        detail: String = ""
+    ) async throws {
+        guard !creatorId.isEmpty, grossCents > 0 else { return }
+        let settlement = source.usesApple
+            ? MoneyMath.appleSettlement(grossCents: grossCents)
+            : MoneyMath.directSettlement(grossCents: grossCents)
+        let creatorShare = MoneyMath.dollars(fromCents: settlement.creatorCents)
         pendingEarnings += creatorShare
         lifetimeEarnings += creatorShare
-        
-        print("💰 [CreatorPayout] Recorded $\(creatorShare) for creator \(creatorId)")
-        
-        // Save to Firestore
         #if canImport(FirebaseFirestore)
-        try await db.collection("creator_earnings").document().setData([
+        var data: [String: Any] = [
             "creatorId": creatorId,
-            "videoId": videoId,
+            "source": source.rawValue,
             "amount": creatorShare,
-            "adType": adType,
+            "grossAmountCents": grossCents,
+            "appleFeeCents": settlement.appleCents,
+            "platformFeeCents": settlement.platformCents,
+            "creatorShareCents": settlement.creatorCents,
+            "creatorSharePercent": MoneyMath.creatorSharePercent,
+            "detail": detail,
             "timestamp": FieldValue.serverTimestamp()
-        ])
+        ]
+        if let videoId, !videoId.isEmpty {
+            data["videoId"] = videoId
+        }
+        try await db.collection("creator_earnings").document().setData(data)
         #endif
+    }
+
+    /// Sums saved earnings and payouts. Reads up to 2,000 earning rows and 500 payouts.
+    func ledgerSummary(creatorId: String) async -> CreatorLedgerSummary {
+        #if canImport(FirebaseFirestore)
+        guard !creatorId.isEmpty else { return CreatorLedgerSummary() }
+        var summary = CreatorLedgerSummary()
+        var last: DocumentSnapshot?
+        for page in 0..<4 {
+            var query: Query = db.collection("creator_earnings")
+                .whereField("creatorId", isEqualTo: creatorId)
+                .order(by: FieldPath.documentID())
+                .limit(to: 500)
+            if let last {
+                query = query.start(afterDocument: last)
+            }
+            guard let snap = try? await query.getDocuments(), !snap.documents.isEmpty else { break }
+            for doc in snap.documents {
+                let data = doc.data()
+                let source = CreatorRevenueSource(rawValue: data["source"] as? String ?? "") ?? .ads
+                let creator = Self.cents(data, key: "creatorShareCents", fallbackDollars: data["amount"] as? Double ?? 0)
+                summary.bySource[source, default: 0] += creator
+                summary.creatorCents += creator
+                summary.appleCents += Self.cents(data, key: "appleFeeCents", fallbackDollars: 0)
+                summary.platformCents += Self.cents(data, key: "platformFeeCents", fallbackDollars: 0)
+                if let videoId = data["videoId"] as? String, !videoId.isEmpty {
+                    summary.byVideo[videoId, default: 0] += creator
+                }
+            }
+            last = snap.documents.last
+            if snap.documents.count < 500 {
+                break
+            }
+            if page == 3 {
+                summary.hitPageLimit = true
+            }
+        }
+        if let payouts = try? await db.collection("creator_payouts")
+            .whereField("creatorId", isEqualTo: creatorId)
+            .limit(to: 500)
+            .getDocuments() {
+            for doc in payouts.documents {
+                let data = doc.data()
+                let status = data["status"] as? String ?? ""
+                guard status != "failed", status != "cancelled" else { continue }
+                summary.paidOutCents += Self.cents(data, key: "amountCents", fallbackDollars: data["amount"] as? Double ?? 0)
+            }
+        }
+        return summary
+        #else
+        return CreatorLedgerSummary()
+        #endif
+    }
+
+    private static func cents(_ data: [String: Any], key: String, fallbackDollars: Double) -> Int {
+        if let stored = data[key] as? Int { return stored }
+        if let stored = data[key] as? Double { return Int(stored.rounded()) }
+        return MoneyMath.cents(fromDollars: fallbackDollars)
     }
     
     // MARK: - Process Payout
@@ -238,6 +364,7 @@ final class CreatorPayoutService: ObservableObject {
         try await db.collection("creator_payouts").document(payout.id).setData([
             "creatorId": payout.creatorId,
             "amount": payout.amount,
+            "amountCents": MoneyMath.cents(fromDollars: payout.amount),
             "fee": payout.fee ?? 0,
             "status": payout.status.rawValue,
             "isInstant": payout.isInstant,

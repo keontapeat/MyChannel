@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { ChevronLeft, Shield, AlertTriangle, Gavel, Loader2 } from 'lucide-react';
 import Link from 'next/link';
-import { collection, query, orderBy, limit, getDocs, doc, updateDoc } from 'firebase/firestore';
+import { collection, query, where, limit, getDocs } from 'firebase/firestore';
 import { db, auth } from '@/lib/firebase/config';
 
 interface CopyrightClaim {
@@ -29,7 +29,13 @@ export default function RightsPageClient() {
   const [claims, setClaims] = useState<CopyrightClaim[]>([]);
   const [notices, setNotices] = useState<DMCANotice[]>([]);
   const [loading, setLoading] = useState(true);
-  const uid = auth?.currentUser?.uid;
+  const [uid, setUid] = useState<string | null>(auth?.currentUser?.uid ?? null);
+  const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    const unsub = auth?.onAuthStateChanged?.((u) => setUid(u?.uid ?? null));
+    return () => { if (typeof unsub === 'function') unsub(); };
+  }, []);
 
   useEffect(() => {
     if (!uid) { setLoading(false); return; }
@@ -40,25 +46,42 @@ export default function RightsPageClient() {
     if (!uid) return;
     setLoading(true);
     try {
-      const [claimsSnap, dmcaSnap] = await Promise.all([
-        getDocs(query(collection(db, 'creators', uid, 'copyrightClaims'), orderBy('createdAt', 'desc'), limit(50))),
-        getDocs(query(collection(db, 'creators', uid, 'dmcaNotices'), orderBy('createdAt', 'desc'), limit(50))),
-      ]);
-      setClaims(claimsSnap.docs.map((d) => ({ id: d.id, ...d.data() } as CopyrightClaim)));
-      setNotices(dmcaSnap.docs.map((d) => ({ id: d.id, ...d.data() } as DMCANotice)));
+      const videosSnap = await getDocs(query(
+        collection(db, 'videos'),
+        where('creatorId', '==', uid),
+        limit(40)
+      ));
+      const loaded: CopyrightClaim[] = [];
+      await Promise.all(videosSnap.docs.map(async (video) => {
+        const claimsSnap = await getDocs(collection(db, 'videos', video.id, 'copyrightClaims'));
+        claimsSnap.docs.forEach((d) => {
+          const data = d.data();
+          const match = (data.match ?? {}) as { rightsHolderId?: string; matchType?: string; confidence?: number };
+          loaded.push({
+            id: d.id,
+            videoTitle: (video.data().title as string) ?? 'Untitled',
+            claimantName: (data.claimantName as string) ?? match.rightsHolderId ?? 'Rights holder',
+            contentType: (data.contentType as string) ?? match.matchType ?? 'match',
+            status: (data.status as string) ?? 'open',
+            action: (data.policy as string) ?? (data.action as string) ?? '',
+            matchPercentage: Math.round(Number(data.matchPercentage ?? (match.confidence ?? 0) * 100)),
+          });
+        });
+      }));
+      setClaims(loaded);
+      setNotices([]);
+    } catch (e) {
+      console.error(e);
+      setNotice('Could not load claims.');
     } finally { setLoading(false); }
   };
 
-  const disputeClaim = async (claimId: string) => {
-    if (!uid) return;
-    setClaims((prev) => prev.map((c) => c.id === claimId ? { ...c, status: 'disputed' } : c));
-    await updateDoc(doc(db, 'creators', uid, 'copyrightClaims', claimId), { status: 'disputed' });
+  const disputeClaim = async (_claimId: string) => {
+    setNotice('Claim status is updated by the rights service. This screen cannot mark a claim disputed.');
   };
 
-  const counterNotify = async (noticeId: string) => {
-    if (!uid) return;
-    setNotices((prev) => prev.map((n) => n.id === noticeId ? { ...n, status: 'counter-notified' } : n));
-    await updateDoc(doc(db, 'creators', uid, 'dmcaNotices', noticeId), { status: 'counter-notified' });
+  const counterNotify = async (_noticeId: string) => {
+    setNotice('DMCA notices are not stored in a collection this page can write.');
   };
 
   return (
@@ -84,6 +107,10 @@ export default function RightsPageClient() {
           </button>
         </div>
 
+        {notice && (
+          <p className="mb-4 text-[13px] text-[rgb(var(--color-text-secondary))]">{notice}</p>
+        )}
+
         {loading ? (
           <div className="flex justify-center py-12"><Loader2 size={24} className="animate-spin text-[rgb(var(--color-text-tertiary))]" /></div>
         ) : tab === 'claims' ? (
@@ -91,7 +118,7 @@ export default function RightsPageClient() {
             <div className="text-center py-20">
               <Shield size={44} className="mx-auto mb-3 text-[rgb(var(--color-primary))]" />
               <p className="text-[15px] font-semibold text-[rgb(var(--color-text-primary))]">No copyright claims</p>
-              <p className="text-[13px] text-[rgb(var(--color-text-secondary))]">Your content is clear</p>
+              <p className="text-[13px] text-[rgb(var(--color-text-secondary))]">No claims are filed on your videos.</p>
             </div>
           ) : (
             <div className="space-y-3">
@@ -122,7 +149,7 @@ export default function RightsPageClient() {
             <div className="text-center py-20">
               <Gavel size={44} className="mx-auto mb-3 text-[rgb(var(--color-primary))]" />
               <p className="text-[15px] font-semibold text-[rgb(var(--color-text-primary))]">No DMCA notices</p>
-              <p className="text-[13px] text-[rgb(var(--color-text-secondary))]">No takedown requests</p>
+              <p className="text-[13px] text-[rgb(var(--color-text-secondary))]">DMCA notices are not available in the client.</p>
             </div>
           ) : (
             <div className="space-y-3">

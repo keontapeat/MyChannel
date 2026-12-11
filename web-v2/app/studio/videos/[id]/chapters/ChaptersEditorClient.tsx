@@ -7,7 +7,7 @@ import { useState, useEffect } from 'react';
 import { Plus, Trash2, ChevronLeft, Save, Loader2, GripVertical, Clock } from 'lucide-react';
 import Link from 'next/link';
 import {
-  collection, doc, getDoc, getDocs, addDoc, updateDoc, deleteDoc,
+  collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
   serverTimestamp, orderBy, query,
 } from 'firebase/firestore';
 import { db, auth } from '@/lib/firebase/config';
@@ -149,16 +149,14 @@ export default function ChaptersEditorClient({ videoId: initialVideoId }: { vide
 
     try {
       const colRef = collection(db, 'videos', videoId, 'chapters');
-      const existingSnap = await getDocs(colRef);
-
-      // Delete existing
-      await Promise.all(existingSnap.docs.map((d) => deleteDoc(d.ref)));
-
-      // Write new sorted chapters
       const sorted = [...chapters].sort((a, b) => a.startTime - b.startTime);
+      const writes = sorted.map((c) => {
+        const ref = doc(colRef);
+        return { ref, c };
+      });
       await Promise.all(
-        sorted.map((c) =>
-          addDoc(colRef, {
+        writes.map(({ ref, c }) =>
+          setDoc(ref, {
             title: c.title.trim(),
             startTime: c.startTime,
             videoId,
@@ -166,6 +164,11 @@ export default function ChaptersEditorClient({ videoId: initialVideoId }: { vide
             updatedAt: serverTimestamp(),
           })
         )
+      );
+      const keep = new Set(writes.map((w) => w.ref.id));
+      const existingSnap = await getDocs(colRef);
+      await Promise.all(
+        existingSnap.docs.filter((d) => !keep.has(d.id)).map((d) => deleteDoc(d.ref))
       );
 
       // Update video doc to flag chapters exist
@@ -200,7 +203,7 @@ export default function ChaptersEditorClient({ videoId: initialVideoId }: { vide
         {/* Header */}
         <header className="sticky top-0 z-50 bg-[rgb(var(--color-background))]/95 backdrop-blur border-b border-[rgb(var(--color-border))] px-4 py-3">
           <div className="flex items-center gap-3">
-            <Link href={`/studio/videos/${videoId}/edit`} className="p-2 hover:bg-[rgb(var(--color-surface-hover))] rounded-full transition-colors">
+            <Link href={`/studio/video-edit?videoId=${videoId}`} className="p-2 hover:bg-[rgb(var(--color-surface-hover))] rounded-full transition-colors">
               <ChevronLeft size={20} className="text-[rgb(var(--color-text-primary))]" />
             </Link>
             <Clock size={20} className="text-orange-500" />

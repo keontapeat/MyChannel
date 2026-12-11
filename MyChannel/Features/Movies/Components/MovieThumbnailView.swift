@@ -41,12 +41,18 @@ struct MovieThumbnailView: View {
                     .frame(width: itemWidth, alignment: .leading)
                 
                 HStack(spacing: 6) {
-                    Image(systemName: "star.fill")
-                        .foregroundColor(.yellow)
-                        .font(.system(size: 10))
-                    Text("\(movie.imdbRating, specifier: "%.1f")")
-                        .font(.system(size: 11))
-                        .foregroundColor(AppTheme.Colors.textSecondary)
+                    if movie.id.hasPrefix("ia-pd-") {
+                        Text("Full film")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(AppTheme.Colors.textSecondary)
+                    } else {
+                        Image(systemName: "star.fill")
+                            .foregroundColor(.yellow)
+                            .font(.system(size: 10))
+                        Text("\(movie.imdbRating, specifier: "%.1f")")
+                            .font(.system(size: 11))
+                            .foregroundColor(AppTheme.Colors.textSecondary)
+                    }
                     Spacer(minLength: 0)
                 }
                 .frame(width: itemWidth, alignment: .leading)
@@ -63,8 +69,7 @@ struct MovieThumbnailView: View {
                 image
                     .resizable()
                     .scaledToFill()
-                    .frame(width: itemWidth, height: posterHeight)
-                    .clipped()
+                    .thumbnailCrop(width: itemWidth, height: posterHeight, cornerRadius: 14)
                     .transition(.opacity.combined(with: .scale))
             },
             placeholder: {

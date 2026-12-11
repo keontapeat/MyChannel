@@ -1072,8 +1072,12 @@ struct DonationCard: View {
 }
 
 struct RevenueAnalyticsView: View {
+    @EnvironmentObject private var appState: AppState
     @StateObject var analyticsService = AdvancedAnalyticsService.shared
     @State var selectedPeriod: RevenuePeriod = .month
+    @State private var ledger: NuclearEarnings?
+    @State private var breakdown: CreatorRevenueBreakdown?
+    @State private var payoutMessage: String?
     
     enum RevenuePeriod: String, CaseIterable {
         case week = "7 Days"
@@ -1100,17 +1104,13 @@ struct RevenueAnalyticsView: View {
                         .font(.system(size: 16, weight: .medium))
                         .foregroundColor(.secondary)
                     
-                    Text("$\(String(format: "%.2f", analyticsService.estimatedRevenue))")
+                    Text("$\(String(format: "%.2f", ledger?.totalEarnings ?? 0))")
                         .font(.system(size: 48, weight: .bold, design: .rounded))
                         .foregroundColor(.green)
-                    
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 14, weight: .semibold))
-                        Text("+\(String(format: "%.1f", analyticsService.revenueGrowth))% from last period")
-                            .font(.system(size: 14))
-                    }
-                    .foregroundColor(.green)
+
+                    Text("Lifetime earnings from your creator ledger")
+                        .font(.system(size: 14))
+                        .foregroundColor(.secondary)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 24)
@@ -1143,20 +1143,15 @@ struct RevenueAnalyticsView: View {
                 .padding()
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
                 
-                // Top Performing Videos
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("Top Earning Videos")
+                    Text("Per-video earnings")
                         .font(.system(size: 18, weight: .semibold))
                         .padding(.horizontal)
-                    
-                    ForEach(0..<3, id: \.self) { index in
-                        MonetizationTopEarningVideoRow(
-                            rank: index + 1,
-                            title: "Video Title \(index + 1)",
-                            revenue: Double.random(in: 100...1000),
-                            views: Int.random(in: 10000...100000)
-                        )
-                    }
+
+                    Text("Earnings are tracked on your channel ledger, not estimated per video.")
+                        .font(.system(size: 14))
+                        .foregroundColor(.secondary)
+                        .padding(.horizontal)
                 }
                 .padding()
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
@@ -1171,7 +1166,7 @@ struct RevenueAnalyticsView: View {
                             Text("Available Balance")
                                 .font(.system(size: 14))
                                 .foregroundColor(.secondary)
-                            Text("$2,847.50")
+                            Text("$\(String(format: "%.2f", ledger?.availableBalance ?? 0))")
                                 .font(.system(size: 28, weight: .bold, design: .rounded))
                                 .foregroundColor(.green)
                         }
@@ -1179,17 +1174,23 @@ struct RevenueAnalyticsView: View {
                         Spacer()
                         
                         VStack(alignment: .trailing, spacing: 4) {
-                            Text("Payout Date")
+                            Text("Pending")
                                 .font(.system(size: 14))
                                 .foregroundColor(.secondary)
-                            Text("Dec 15")
+                            Text("$\(String(format: "%.2f", ledger?.pendingBalance ?? 0))")
                                 .font(.system(size: 28, weight: .bold, design: .rounded))
                                 .foregroundColor(.blue)
                         }
                     }
                     
-                    Button(action: {}) {
-                        Text("Request Early Payout")
+                    if let payoutMessage {
+                        Text(payoutMessage)
+                            .font(.system(size: 13))
+                            .foregroundColor(.secondary)
+                    }
+
+                    Button(action: { Task { await requestPayout() } }) {
+                        Text("Request Payout")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundColor(.white)
                             .frame(maxWidth: .infinity)
@@ -1210,15 +1211,44 @@ struct RevenueAnalyticsView: View {
             .padding(16)
         }
         .navigationTitle("Revenue Analytics")
+        .task { await loadLedger() }
     }
-    
+
     func getRevenueBreakdown() -> [RevenueBreakdownItem] {
+        let ads = breakdown?.adRevenue ?? 0
+        let memberships = breakdown?.membershipRevenue ?? 0
+        let tips = breakdown?.tipRevenue ?? 0
+        let merch = breakdown?.merchandiseRevenue ?? 0
+        let total = max(ads + memberships + tips + merch, 0.01)
+        func pct(_ value: Double) -> Int { Int((value / total) * 100) }
         return [
-            RevenueBreakdownItem(source: "Ads", amount: 1234.56, percentage: 45, icon: "play.rectangle.fill", color: .red),
-            RevenueBreakdownItem(source: "Memberships", amount: 987.50, percentage: 35, icon: "person.badge.plus.fill", color: .blue),
-            RevenueBreakdownItem(source: "Super Chat", amount: 425.00, percentage: 15, icon: "heart.fill", color: .pink),
-            RevenueBreakdownItem(source: "Merchandise", amount: 200.44, percentage: 5, icon: "bag.fill", color: .orange)
+            RevenueBreakdownItem(source: "Ads", amount: ads, percentage: pct(ads), icon: "play.rectangle.fill", color: .red),
+            RevenueBreakdownItem(source: "Memberships", amount: memberships, percentage: pct(memberships), icon: "person.badge.plus.fill", color: .blue),
+            RevenueBreakdownItem(source: "Super Chat", amount: tips, percentage: pct(tips), icon: "heart.fill", color: .pink),
+            RevenueBreakdownItem(source: "Merchandise", amount: merch, percentage: pct(merch), icon: "bag.fill", color: .orange)
         ]
+    }
+
+    private func loadLedger() async {
+        guard let creatorId = appState.currentUser?.id, !creatorId.isEmpty else { return }
+        ledger = await NuclearAdMonetizationService.shared.getCreatorEarnings(creatorId: creatorId)
+        if let earnings = try? await CreatorEconomyService.shared.getCreatorEarnings(for: creatorId) {
+            breakdown = earnings.revenueBreakdown
+        }
+    }
+
+    private func requestPayout() async {
+        guard let creatorId = appState.currentUser?.id, let available = ledger?.availableBalance, available > 0 else {
+            payoutMessage = "Nothing is available to withdraw yet."
+            return
+        }
+        do {
+            _ = try await CreatorEconomyService.shared.requestWithdrawal(creatorId: creatorId, amount: available)
+            payoutMessage = "Payout request submitted."
+            HapticManager.shared.notification(type: .success)
+        } catch {
+            payoutMessage = error.localizedDescription
+        }
     }
 }
 

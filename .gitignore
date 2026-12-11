@@ -83,3 +83,14 @@ build-verify/
 __pycache__/
 firepit-log.txt
 firebase-debug.log
+
+# --- Added by cleanup ---
+# Firebase Auth export (contains password hashes) - NEVER commit
+users.json
+payout-stats.json
+*.log
+full_build*.log
+debug-progress.log
+temp.swift
+gcloud-sdk.tar.gz
+google-cloud-sdk/

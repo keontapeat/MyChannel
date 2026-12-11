@@ -66,6 +66,7 @@ struct SearchView: View {
                 // 🔥 PREMIUM: Scopes with haptics and spring animations
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
+                        if AppConfig.Features.enableConversationalSearch {
                         // AI Toggle Button
                         Button(action: {
                             HapticManager.shared.impact(style: .medium)
@@ -89,6 +90,7 @@ struct SearchView: View {
                                 RoundedRectangle(cornerRadius: AppTheme.CornerRadius.md)
                                     .stroke(AppTheme.Colors.primary.opacity(isConversationalMode ? 0 : 0.5), lineWidth: 1)
                             )
+                        }
                         }
                         
                         ForEach(SearchScope.allCases, id: \.self) { scope in

@@ -41,6 +41,8 @@ struct VSMatchComplianceSheet: View {
     @State private var regionAllowed = true
     @State private var accountActive = true
     @State private var withinDailyLimit = true
+    @State private var dailyWageredAmount: Double = 0
+    @State private var dailyLimitAmount: Double = 0
     @State private var wagerBlockReasons: [String] = []
 
     // Age-entry input
@@ -325,8 +327,18 @@ struct VSMatchComplianceSheet: View {
             blockerRow("Your account is not active for wagering. Contact support.")
         }
         if !withinDailyLimit {
-            blockerRow("This wager exceeds your daily limit. Try a smaller amount or come back tomorrow.")
+            blockerRow(dailyLimitMessage())
         }
+    }
+
+    private func dailyLimitMessage() -> String {
+        let remaining = max(0, dailyLimitAmount - dailyWageredAmount)
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .currency
+        formatter.maximumFractionDigits = 0
+        let remainingStr = formatter.string(from: NSNumber(value: remaining)) ?? "$\(Int(remaining))"
+        let limitStr = formatter.string(from: NSNumber(value: dailyLimitAmount)) ?? "$\(Int(dailyLimitAmount))"
+        return "Daily limit reached. You have \(remainingStr) remaining of your \(limitStr) daily limit. Resets at midnight UTC."
     }
 
     private func blockerRow(_ text: String) -> some View {
@@ -408,10 +420,14 @@ struct VSMatchComplianceSheet: View {
             regionInput = ""
         }
         accountActive = (await status) == .active
+        let wageredTodayValue = await wageredToday
+        let limitValue = await limit
+        dailyWageredAmount = wageredTodayValue
+        dailyLimitAmount = limitValue
         withinDailyLimit = WagerPolicy.isWithinDailyLimit(
-            alreadyWagered: await wageredToday,
+            alreadyWagered: wageredTodayValue,
             newWager: wagerAmount,
-            limit: await limit
+            limit: limitValue
         )
         wagerBlockReasons = await compliance.wagerBlockReasons(userId: userId, amount: wagerAmount)
         if kycStatus == .pending {

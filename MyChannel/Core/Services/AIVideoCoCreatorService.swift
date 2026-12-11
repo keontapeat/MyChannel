@@ -212,11 +212,7 @@ class AIVideoCoCreatorService: ObservableObject {
         originalAudio: URL,
         targetLanguages: [String]
     ) async throws -> [VoiceCloneResult] {
-        guard AppConfig.Features.enableAICoCreator else {
-            return targetLanguages.map { language in
-                VoiceCloneResult(language: language, audioURL: originalAudio, confidence: 0.95, processingTime: 30.0)
-            }
-        }
+        guard AppConfig.Features.enableAICoCreator else { return [] }
         struct Req: Encodable { let task: String; let audioURL: String; let languages: [String] }
         struct RawR: Decodable { let language: String; let audioURL: String?; let confidence: Double; let processingTime: Double }
         struct Raw: Decodable { let results: [RawR]? }

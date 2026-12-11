@@ -65,6 +65,7 @@ class UltimateStoryViewModel: ObservableObject {
     // Music
     @Published var selectedMusic: MusicTrack?
     @Published var musicVolume: Double = 1.0
+    @Published var publishAudience: StoryPublishAudience = .public
 
     // Interactive stickers (poll/quiz/question/slider/countdown/link/mention/location/hashtag)
     // These are NOT baked into the media — they stay live so viewers can interact.
@@ -503,10 +504,12 @@ class UltimateStoryViewModel: ObservableObject {
             },
             createdAt: Date(),
             expiresAt: Date().addingTimeInterval(86400), // 24 hours
+            isCloseFriends: publishAudience == .closeFriends,
             music: storyMusic,
             stickers: stickers,
             polls: interactive.polls,
-            links: interactive.links
+            links: interactive.links,
+            audience: publishAudience.rawValue
         )
         processingProgress = 0.8
         
@@ -1102,6 +1105,7 @@ class StoryService {
             "isLive": story.isLive,
             "isActive": true,
             "isPublic": (story.audience ?? "public") == "public",
+            "isCloseFriends": story.isCloseFriends,
             "audience": story.audience ?? "public",
             "createdAt": Timestamp(date: story.createdAt),
             "expiresAt": Timestamp(date: story.expiresAt)

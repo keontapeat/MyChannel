@@ -19,7 +19,10 @@ export default function MatchDetailClient({ matchId: initialMatchId }: MatchDeta
     const segments = window.location.pathname.split('/').filter(Boolean);
     const matchIndex = segments.indexOf('match');
     const pathId = matchIndex >= 0 ? segments[matchIndex + 1] : '';
-    if (pathId && pathId !== '_fallback') setMatchId(decodeURIComponent(pathId));
+    if (pathId && pathId !== '_fallback') {
+      const decoded = decodeURIComponent(pathId);
+      setTimeout(() => setMatchId(decoded), 0);
+    }
   }, [initialMatchId]);
 
   useEffect(() => {

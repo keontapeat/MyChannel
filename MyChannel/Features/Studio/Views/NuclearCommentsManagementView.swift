@@ -13,6 +13,9 @@
 //
 
 import SwiftUI
+#if canImport(FirebaseFirestore)
+import FirebaseFirestore
+#endif
 
 struct NuclearCommentsManagementView: View {
     @EnvironmentObject private var appState: AppState
@@ -90,7 +93,28 @@ struct NuclearCommentsManagementView: View {
         .task {
             await viewModel.loadComments()
         }
+        .alert("Reply", isPresented: Binding(
+            get: { replyTarget != nil },
+            set: { if !$0 { replyTarget = nil } }
+        )) {
+            TextField("Reply", text: $replyText)
+            Button("Send") {
+                if let target = replyTarget {
+                    let text = replyText
+                    replyText = ""
+                    replyTarget = nil
+                    Task { await viewModel.reply(to: target, text: text) }
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                replyText = ""
+                replyTarget = nil
+            }
+        }
     }
+
+    @State private var replyTarget: ModerationComment?
+    @State private var replyText = ""
     
     // MARK: - Tab Selector
     private var tabSelector: some View {
@@ -252,7 +276,9 @@ struct NuclearCommentsManagementView: View {
                     onRemove: { removeComment(comment) },
                     onReply: { replyToComment(comment) },
                     onHeart: { heartComment(comment) },
-                    onPin: { pinComment(comment) }
+                    onPin: { pinComment(comment) },
+                    onReportSpam: { reportComment(comment) },
+                    onHideUser: { hideCommenter(comment) }
                 )
                 .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                 .listRowSeparator(.hidden)
@@ -386,7 +412,8 @@ struct NuclearCommentsManagementView: View {
     }
     
     private func replyToComment(_ comment: ModerationComment) {
-        // Open reply sheet
+        replyText = ""
+        replyTarget = comment
     }
     
     private func heartComment(_ comment: ModerationComment) {
@@ -400,6 +427,20 @@ struct NuclearCommentsManagementView: View {
         Task {
             await viewModel.pinComment(comment.id)
             HapticManager.shared.notification(type: .success)
+        }
+    }
+
+    private func reportComment(_ comment: ModerationComment) {
+        Task {
+            await viewModel.reportSpam([comment.id])
+            HapticManager.shared.notification(type: .warning)
+        }
+    }
+
+    private func hideCommenter(_ comment: ModerationComment) {
+        Task {
+            await viewModel.hideCommenter(userId: comment.userId)
+            HapticManager.shared.notification(type: .warning)
         }
     }
 }
@@ -419,122 +460,191 @@ class CommentsManagementViewModel: ObservableObject {
     
     func loadComments() async {
         isLoading = true
-        
-        // Simulate loading from Firestore
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        
-        // Generate sample comments
-        publishedComments = (0..<20).map { i in
-            ModerationComment(
-                id: "pub_\(i)",
-                videoId: "video_\(i % 5)",
-                videoTitle: "Amazing Video \(i % 5 + 1)",
-                username: "User\(i + 1)",
-                avatarURL: "",
-                text: sampleComments[i % sampleComments.count],
-                likeCount: Int.random(in: 0...100),
-                isHearted: Bool.random(),
-                isPinned: i == 0,
-                timestamp: Date().addingTimeInterval(-Double(i * 3600)),
-                status: .published
-            )
+        defer { isLoading = false }
+        guard let creatorId = AppState.shared.currentUser?.id, !creatorId.isEmpty else {
+            publishedComments = []
+            heldForReviewComments = []
+            spamComments = []
+            return
         }
-        
-        heldForReviewComments = (0..<5).map { i in
-            ModerationComment(
-                id: "held_\(i)",
-                videoId: "video_\(i)",
-                videoTitle: "Video \(i + 1)",
-                username: "NewUser\(i + 1)",
-                avatarURL: "",
-                text: "This comment needs review \(i + 1)",
-                likeCount: 0,
-                isHearted: false,
-                isPinned: false,
-                timestamp: Date().addingTimeInterval(-Double(i * 1800)),
-                status: .heldForReview
-            )
+        #if canImport(FirebaseFirestore)
+        let db = Firestore.firestore()
+        var videos = (try? await db.collection("videos")
+            .whereField("userId", isEqualTo: creatorId)
+            .limit(to: 20)
+            .getDocuments())?.documents ?? []
+        if videos.isEmpty {
+            videos = (try? await db.collection("videos")
+                .whereField("creatorId", isEqualTo: creatorId)
+                .limit(to: 20)
+                .getDocuments())?.documents ?? []
         }
-        
-        spamComments = (0..<3).map { i in
-            ModerationComment(
-                id: "spam_\(i)",
-                videoId: "video_\(i)",
-                videoTitle: "Video \(i + 1)",
-                username: "SpamBot\(i + 1)",
-                avatarURL: "",
-                text: "🚨 BUY NOW! Free gift cards! Click here! 🚨",
-                likeCount: 0,
-                isHearted: false,
-                isPinned: false,
-                timestamp: Date().addingTimeInterval(-Double(i * 7200)),
-                status: .spam
-            )
-        }
-        
-        isLoading = false
-    }
-    
-    func approveComments(_ ids: [String]) async {
-        // Move from held to published
-        for id in ids {
-            if let index = heldForReviewComments.firstIndex(where: { $0.id == id }) {
-                var comment = heldForReviewComments.remove(at: index)
-                comment.status = .published
-                publishedComments.insert(comment, at: 0)
+        let blocked = Set((try? await db.collection("users").document(creatorId).getDocument())?.data()?["blockedCommenterIds"] as? [String] ?? [])
+        var published: [ModerationComment] = []
+        var held: [ModerationComment] = []
+        var spam: [ModerationComment] = []
+        for video in videos {
+            let title = video.data()["title"] as? String ?? "Untitled"
+            let comments = (try? await db.collection("videos").document(video.documentID)
+                .collection("comments")
+                .order(by: "createdAt", descending: true)
+                .limit(to: 40)
+                .getDocuments())?.documents ?? []
+            for comment in comments {
+                var mapped = mapComment(comment, videoId: video.documentID, videoTitle: title)
+                if mapped.status == .published && blocked.contains(mapped.userId) {
+                    mapped.status = .heldForReview
+                }
+                switch mapped.status {
+                case .heldForReview: held.append(mapped)
+                case .spam: spam.append(mapped)
+                case .published: published.append(mapped)
+                }
             }
         }
+        publishedComments = published.sorted { $0.timestamp > $1.timestamp }
+        heldForReviewComments = held.sorted { $0.timestamp > $1.timestamp }
+        spamComments = spam.sorted { $0.timestamp > $1.timestamp }
+        #else
+        publishedComments = []
+        heldForReviewComments = []
+        spamComments = []
+        #endif
     }
-    
+
+    func approveComments(_ ids: [String]) async {
+        await setStatus(ids, status: "published")
+    }
+
     func removeComments(_ ids: [String]) async {
+        let targets = allComments.filter { ids.contains($0.id) }
+        #if canImport(FirebaseFirestore)
+        let db = Firestore.firestore()
+        for comment in targets {
+            try? await db.collection("videos").document(comment.videoId)
+                .collection("comments").document(comment.id).delete()
+        }
+        #endif
         publishedComments.removeAll { ids.contains($0.id) }
         heldForReviewComments.removeAll { ids.contains($0.id) }
         spamComments.removeAll { ids.contains($0.id) }
     }
-    
+
     func reportSpam(_ ids: [String]) async {
-        for id in ids {
-            if let index = publishedComments.firstIndex(where: { $0.id == id }) {
-                var comment = publishedComments.remove(at: index)
-                comment.status = .spam
-                spamComments.insert(comment, at: 0)
-            }
-        }
+        await setStatus(ids, status: "spam")
     }
-    
+
+    func hideCommenter(userId: String) async {
+        guard !userId.isEmpty, let creatorId = AppState.shared.currentUser?.id else { return }
+        #if canImport(FirebaseFirestore)
+        let db = Firestore.firestore()
+        try? await db.collection("users").document(creatorId).setData([
+            "blockedCommenterIds": FieldValue.arrayUnion([userId])
+        ], merge: true)
+        let matching = allComments.filter { $0.userId == userId }.map(\.id)
+        if !matching.isEmpty {
+            await setStatus(matching, status: "held")
+        }
+        #endif
+    }
+
     func heartComment(_ id: String) async {
+        guard let comment = allComments.first(where: { $0.id == id }) else { return }
+        let next = !comment.isHearted
+        #if canImport(FirebaseFirestore)
+        try? await Firestore.firestore()
+            .collection("videos").document(comment.videoId)
+            .collection("comments").document(comment.id)
+            .updateData(["creatorHearted": next])
+        #endif
         if let index = publishedComments.firstIndex(where: { $0.id == id }) {
-            publishedComments[index].isHearted.toggle()
+            publishedComments[index].isHearted = next
         }
     }
-    
+
     func pinComment(_ id: String) async {
-        // Unpin any existing pinned comment
-        for i in publishedComments.indices {
-            publishedComments[i].isPinned = false
+        guard let comment = allComments.first(where: { $0.id == id }) else { return }
+        #if canImport(FirebaseFirestore)
+        let db = Firestore.firestore()
+        for pinned in publishedComments where pinned.isPinned && pinned.videoId == comment.videoId {
+            try? await db.collection("videos").document(pinned.videoId)
+                .collection("comments").document(pinned.id)
+                .updateData(["isPinned": false])
         }
-        
-        // Pin the new comment
-        if let index = publishedComments.firstIndex(where: { $0.id == id }) {
-            publishedComments[index].isPinned = true
-            // Move to top
-            let comment = publishedComments.remove(at: index)
-            publishedComments.insert(comment, at: 0)
+        try? await db.collection("videos").document(comment.videoId)
+            .collection("comments").document(comment.id)
+            .updateData(["isPinned": true])
+        #endif
+        for index in publishedComments.indices where publishedComments[index].videoId == comment.videoId {
+            publishedComments[index].isPinned = publishedComments[index].id == id
         }
     }
-    
-    private let sampleComments = [
-        "Great video! Really enjoyed it 🔥",
-        "This is exactly what I needed, thanks!",
-        "Can you make more videos like this?",
-        "Love your content, keep it up!",
-        "First! Also great video 😄",
-        "This helped me so much, subscribed!",
-        "Best explanation I've found on this topic",
-        "You're amazing at explaining things",
-        "Been waiting for this video!",
-        "Quality content as always 👏"
-    ]
+
+    func reply(to comment: ModerationComment, text: String) async {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let user = AppState.shared.currentUser else { return }
+        #if canImport(FirebaseFirestore)
+        let db = Firestore.firestore()
+        try? await db.collection("videos").document(comment.videoId)
+            .collection("comments").addDocument(data: [
+                "userId": user.id,
+                "displayName": user.displayName,
+                "avatarURL": user.profileImageURL ?? "",
+                "text": trimmed,
+                "parentCommentId": comment.id,
+                "createdAt": FieldValue.serverTimestamp(),
+                "likeCount": 0,
+                "replyCount": 0,
+                "isPinned": false,
+                "creatorHearted": false
+            ])
+        #endif
+        await loadComments()
+    }
+
+    private var allComments: [ModerationComment] {
+        publishedComments + heldForReviewComments + spamComments
+    }
+
+    private func setStatus(_ ids: [String], status: String) async {
+        let targets = allComments.filter { ids.contains($0.id) }
+        #if canImport(FirebaseFirestore)
+        let db = Firestore.firestore()
+        for comment in targets {
+            try? await db.collection("videos").document(comment.videoId)
+                .collection("comments").document(comment.id)
+                .updateData(["moderationStatus": status])
+        }
+        #endif
+        await loadComments()
+    }
+
+    #if canImport(FirebaseFirestore)
+    private func mapComment(_ doc: QueryDocumentSnapshot, videoId: String, videoTitle: String) -> ModerationComment {
+        let data = doc.data()
+        let raw = data["moderationStatus"] as? String ?? "published"
+        let status: ModerationComment.CommentStatus
+        switch raw {
+        case "held": status = .heldForReview
+        case "spam": status = .spam
+        default: status = .published
+        }
+        return ModerationComment(
+            id: doc.documentID,
+            videoId: videoId,
+            videoTitle: videoTitle,
+            username: data["displayName"] as? String ?? "Viewer",
+            avatarURL: data["avatarURL"] as? String ?? "",
+            text: data["text"] as? String ?? "",
+            likeCount: data["likeCount"] as? Int ?? 0,
+            isHearted: data["creatorHearted"] as? Bool ?? false,
+            isPinned: data["isPinned"] as? Bool ?? false,
+            userId: data["userId"] as? String ?? "",
+            timestamp: (data["createdAt"] as? Timestamp)?.dateValue() ?? Date(),
+            status: status
+        )
+    }
+    #endif
 }
 
 // MARK: - Comment Model
@@ -548,6 +658,7 @@ struct ModerationComment: Identifiable {
     let likeCount: Int
     var isHearted: Bool
     var isPinned: Bool
+    var userId: String = ""
     let timestamp: Date
     var status: CommentStatus
     
@@ -566,6 +677,8 @@ struct CommentModerationRow: View {
     let onReply: () -> Void
     let onHeart: () -> Void
     let onPin: () -> Void
+    var onReportSpam: () -> Void = {}
+    var onHideUser: () -> Void = {}
     
     @State private var showingReplySheet = false
     
@@ -672,10 +785,10 @@ struct CommentModerationRow: View {
                                 Button(action: onRemove) {
                                     Label("Remove", systemImage: "trash")
                                 }
-                                Button(action: {}) {
+                                Button(action: onReportSpam) {
                                     Label("Report spam", systemImage: "exclamationmark.triangle")
                                 }
-                                Button(action: {}) {
+                                Button(action: onHideUser) {
                                     Label("Hide user from channel", systemImage: "person.crop.circle.badge.minus")
                                 }
                             } label: {

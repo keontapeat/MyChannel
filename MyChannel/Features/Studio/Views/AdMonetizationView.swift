@@ -32,41 +32,24 @@ struct AdMonetizationView: View {
                 HStack {
                     Text("Creator Share")
                     Spacer()
-                    Text("55%")
+                    Text("90%")
                         .fontWeight(.semibold)
                         .foregroundColor(.green)
                 }
-                
+
                 HStack {
                     Text("Platform Share")
                     Spacer()
-                    Text("45%")
+                    Text("10%")
                         .fontWeight(.semibold)
                         .foregroundColor(.blue)
                 }
             }
-            
+
             Section("Ad Performance") {
-                HStack {
-                    Text("Average CPM")
-                    Spacer()
-                    Text("$2.50")
-                        .fontWeight(.semibold)
-                }
-                
-                HStack {
-                    Text("Fill Rate")
-                    Spacer()
-                    Text("85%")
-                        .fontWeight(.semibold)
-                }
-                
-                HStack {
-                    Text("Viewability Rate")
-                    Spacer()
-                    Text("92%")
-                        .fontWeight(.semibold)
-                }
+                Text("CPM, fill rate, and viewability are not recorded on this account yet.")
+                    .font(.system(size: 14))
+                    .foregroundColor(.secondary)
             }
             
             if settings.adsEnabled {

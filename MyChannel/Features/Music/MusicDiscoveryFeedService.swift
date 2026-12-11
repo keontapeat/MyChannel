@@ -37,22 +37,30 @@ struct UploadedTrack: Identifiable {
 @MainActor
 final class MusicDiscoveryFeedService: ObservableObject {
     static let shared = MusicDiscoveryFeedService()
-    private init() {
-        Task { await fetchAll() }
-    }
+    private init() {}
 
     @Published var newDrops: [UploadedTrack] = []
     @Published var trendingUploads: [UploadedTrack] = []
     @Published var isLoading: Bool = false
-    @Published var errorMessage: String?
+    /// User-safe error copy for Music Hub (never raw Firestore messages).
+    @Published private(set) var userFacingError: String?
 
     #if canImport(FirebaseFirestore)
     private var newDropsListener: ListenerRegistration?
     private var trendingListener: ListenerRegistration?
+    private var preferFallbackQueries = false
     #endif
 
     func fetchAll() async {
         isLoading = true
+        userFacingError = nil
+        #if canImport(FirebaseFirestore)
+        if preferFallbackQueries {
+            await fetchAllFallback()
+            isLoading = false
+            return
+        }
+        #endif
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await self.listenNewDrops() }
             group.addTask { await self.listenTrending() }
@@ -60,8 +68,8 @@ final class MusicDiscoveryFeedService: ObservableObject {
         isLoading = false
     }
 
+    #if canImport(FirebaseFirestore)
     private func listenNewDrops() async {
-        #if canImport(FirebaseFirestore)
         let db = Firestore.firestore()
         newDropsListener?.remove()
         newDropsListener = db.collection("music_tracks")
@@ -73,17 +81,21 @@ final class MusicDiscoveryFeedService: ObservableObject {
                 guard let self else { return }
                 Task { @MainActor in
                     if let error {
-                        self.errorMessage = "Could not load new music: \(error.localizedDescription)"
+                        if Self.shouldUseFallback(for: error) {
+                            self.preferFallbackQueries = true
+                            await self.fetchNewDropsFallback()
+                            return
+                        }
+                        self.userFacingError = FirestoreUserFacingError.message(for: error, context: "new music")
                         return
                     }
                     self.newDrops = snapshot?.documents.compactMap { Self.track(from: $0) } ?? []
+                    if !self.newDrops.isEmpty { self.userFacingError = nil }
                 }
             }
-        #endif
     }
 
     private func listenTrending() async {
-        #if canImport(FirebaseFirestore)
         let db = Firestore.firestore()
         trendingListener?.remove()
         trendingListener = db.collection("music_tracks")
@@ -95,16 +107,77 @@ final class MusicDiscoveryFeedService: ObservableObject {
                 guard let self else { return }
                 Task { @MainActor in
                     if let error {
-                        self.errorMessage = "Could not load trending music: \(error.localizedDescription)"
+                        if Self.shouldUseFallback(for: error) {
+                            self.preferFallbackQueries = true
+                            await self.fetchTrendingFallback()
+                            return
+                        }
+                        self.userFacingError = FirestoreUserFacingError.message(for: error, context: "trending music")
                         return
                     }
                     self.trendingUploads = snapshot?.documents.compactMap { Self.track(from: $0) } ?? []
+                    if !self.trendingUploads.isEmpty { self.userFacingError = nil }
                 }
             }
-        #endif
     }
 
-    #if canImport(FirebaseFirestore)
+    private func fetchAllFallback() async {
+        await fetchNewDropsFallback()
+        await fetchTrendingFallback()
+    }
+
+    private func fetchNewDropsFallback() async {
+        let db = Firestore.firestore()
+        newDropsListener?.remove()
+        newDropsListener = nil
+        do {
+            let snap = try await db.collection("music_tracks")
+                .whereField("isPublished", isEqualTo: true)
+                .order(by: "uploadedAt", descending: true)
+                .limit(to: 40)
+                .getDocuments()
+            let tracks = snap.documents
+                .filter(Self.isPublishedDocument)
+                .compactMap { Self.track(from: $0) }
+            newDrops = Array(tracks.prefix(20))
+            if !newDrops.isEmpty { userFacingError = nil }
+        } catch {
+            userFacingError = FirestoreUserFacingError.message(for: error, context: "new music")
+        }
+    }
+
+    private func fetchTrendingFallback() async {
+        let db = Firestore.firestore()
+        trendingListener?.remove()
+        trendingListener = nil
+        do {
+            let snap = try await db.collection("music_tracks")
+                .whereField("isPublished", isEqualTo: true)
+                .order(by: "streamCount", descending: true)
+                .limit(to: 40)
+                .getDocuments()
+            let tracks = snap.documents
+                .filter(Self.isPublishedDocument)
+                .compactMap { Self.track(from: $0) }
+            trendingUploads = Array(tracks.prefix(20))
+            if !trendingUploads.isEmpty { userFacingError = nil }
+        } catch {
+            userFacingError = FirestoreUserFacingError.message(for: error, context: "trending music")
+        }
+    }
+
+    private static func shouldUseFallback(for error: Error) -> Bool {
+        let raw = error.localizedDescription.lowercased()
+        return raw.contains("requires an index") || raw.contains("failed_precondition")
+    }
+
+    private static func isPublishedDocument(_ doc: QueryDocumentSnapshot) -> Bool {
+        let d = doc.data()
+        let published = (d["isPublished"] as? Bool) == true
+        let status = (d["status"] as? String)?.lowercased() ?? ""
+        return published && (status.isEmpty || status == "published")
+    }
+
     private static func track(from doc: QueryDocumentSnapshot) -> UploadedTrack? {
         let d = doc.data()
         let renditions = d["renditions"] as? [String: Any]
@@ -136,6 +209,13 @@ final class MusicDiscoveryFeedService: ObservableObject {
             uploadedAt: ts,
             isExplicit: d["isExplicit"] as? Bool ?? false
         )
+    }
+
+    func stopListening() {
+        newDropsListener?.remove()
+        trendingListener?.remove()
+        newDropsListener = nil
+        trendingListener = nil
     }
     #endif
 }

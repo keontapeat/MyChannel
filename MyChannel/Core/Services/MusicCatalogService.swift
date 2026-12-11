@@ -61,14 +61,43 @@ struct CatalogAlbum: Identifiable, Codable {
     let artworkUrl: String?
     let viewUrl: String?
     let artistId: Int?
-    
-    init(id: Int, title: String, artist: String, artworkUrl: String?, viewUrl: String?, artistId: Int? = nil) {
+    /// iTunes `releaseDate` (ISO). Used to put the newest project first.
+    let releaseDate: String?
+
+    init(id: Int, title: String, artist: String, artworkUrl: String?, viewUrl: String?, artistId: Int? = nil, releaseDate: String? = nil) {
         self.id = id
         self.title = title
         self.artist = artist
         self.artworkUrl = artworkUrl
         self.viewUrl = viewUrl
         self.artistId = artistId
+        self.releaseDate = releaseDate
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, artist, artworkUrl, viewUrl, artistId, releaseDate
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        artist = try c.decode(String.self, forKey: .artist)
+        artworkUrl = try c.decodeIfPresent(String.self, forKey: .artworkUrl)
+        viewUrl = try c.decodeIfPresent(String.self, forKey: .viewUrl)
+        artistId = try c.decodeIfPresent(Int.self, forKey: .artistId)
+        releaseDate = try c.decodeIfPresent(String.self, forKey: .releaseDate)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(title, forKey: .title)
+        try c.encode(artist, forKey: .artist)
+        try c.encodeIfPresent(artworkUrl, forKey: .artworkUrl)
+        try c.encodeIfPresent(viewUrl, forKey: .viewUrl)
+        try c.encodeIfPresent(artistId, forKey: .artistId)
+        try c.encodeIfPresent(releaseDate, forKey: .releaseDate)
     }
 
     /// When `Album.id` is a numeric Apple Music catalog id (e.g. from MusicKit), use for iTunes album detail.
@@ -243,7 +272,8 @@ final class MusicCatalogService: ObservableObject {
                 artist: r.artistName ?? "",
                 artworkUrl: upgradedArtwork(from: r.artworkUrl100),
                 viewUrl: r.collectionViewUrl,
-                artistId: r.artistId
+                artistId: r.artistId,
+                releaseDate: r.releaseDate
             )
         }
     }
@@ -270,7 +300,7 @@ final class MusicCatalogService: ObservableObject {
         guard let http = response as? HTTPURLResponse, 200...299 ~= http.statusCode else { return [] }
         let decoded = try JSONDecoder().decode(iTunesSearchResponse.self, from: data)
         var seen = Set<Int>()
-        return decoded.results.compactMap { r -> CatalogAlbum? in
+        let albums: [CatalogAlbum] = decoded.results.compactMap { r -> CatalogAlbum? in
             guard let cid = r.collectionId, let name = r.collectionName, !name.isEmpty else { return nil }
             guard seen.insert(cid).inserted else { return nil }
             return CatalogAlbum(
@@ -279,9 +309,11 @@ final class MusicCatalogService: ObservableObject {
                 artist: r.artistName ?? "",
                 artworkUrl: upgradedArtwork(from: r.artworkUrl100),
                 viewUrl: r.collectionViewUrl,
-                artistId: r.artistId
+                artistId: r.artistId,
+                releaseDate: r.releaseDate
             )
         }
+        return albums.sorted { ($0.releaseDate ?? "") > ($1.releaseDate ?? "") }
     }
     
     /// Pool every friend’s tracks + albums from Apple. **Round-robin** merges so no single artist
@@ -293,6 +325,9 @@ final class MusicCatalogService: ObservableObject {
         await withTaskGroup(of: (Int, [CatalogSong], [CatalogAlbum]).self) { group in
             for (index, f) in friends.enumerated() {
                 group.addTask {
+                    if f.isLocalOnly {
+                        return (index, [], [])
+                    }
                     let songs = (try? await self.topTracksForArtist(artistId: f.appleMusicId, limit: 100, country: country)) ?? []
                     let albums = (try? await self.albumsForArtist(artistId: f.appleMusicId, limit: 200, country: country)) ?? []
                     return (index, songs, albums)
@@ -331,6 +366,10 @@ final class MusicCatalogService: ObservableObject {
         var perArtist: [[CatalogSong]] = []
         perArtist.reserveCapacity(friends.count)
         for friend in friends {
+            if friend.isLocalOnly {
+                perArtist.append([])
+                continue
+            }
             let batch = (try? await topTracksForArtist(artistId: friend.appleMusicId, limit: 100, country: country)) ?? []
             perArtist.append(batch)
         }

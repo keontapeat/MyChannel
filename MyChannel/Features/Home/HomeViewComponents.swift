@@ -18,7 +18,7 @@ struct MinimalSection<Content: View>: View {
                 if let seeAllAction = seeAllAction {
                     Button("See all", action: seeAllAction)
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(.blue)
+                        .foregroundColor(AppTheme.Colors.accent)
                 }
             }
             .padding(.horizontal, 20)
@@ -139,8 +139,7 @@ struct MinimalMovieCard: View {
                         image
                             .resizable()
                             .scaledToFill()
-                            .frame(width: 120, height: 180)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .thumbnailCrop(width: 120, height: 180, cornerRadius: 12)
                     },
                     placeholder: {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -482,9 +481,10 @@ struct TopArtistsSection: View {
             .padding(.horizontal, 20)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 16) {
-                    ForEach(rankings, id: \.id) { a in
+                LazyHStack(alignment: .top, spacing: 16) {
+                    ForEach(rankings.prefix(12), id: \.id) { a in
                         Button {
+                            HapticManager.shared.impact(style: .light)
                             let vids = sourceVideos.filter { matchesCreator($0, name: a.name) }
                             onSelect(a.name, a.avatar, vids, a.totalViews)
                         } label: {
@@ -493,7 +493,7 @@ struct TopArtistsSection: View {
                         .buttonStyle(PlainButtonStyle())
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 20)
                 .background(AppTheme.Colors.background)
             }
         }
@@ -528,9 +528,10 @@ struct TopIndieFilmmakersSection: View {
             .padding(.horizontal, 20)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 16) {
-                    ForEach(rankings, id: \.id) { f in
+                LazyHStack(alignment: .top, spacing: 16) {
+                    ForEach(rankings.prefix(12), id: \.id) { f in
                         Button {
+                            HapticManager.shared.impact(style: .light)
                             onSelect(f.name, stableFilmSelection(seed: f.id, count: f.videoCount))
                         } label: {
                             RankCardView(user: f, subtitle: "\(f.videoCount) films • Score \(Int(f.overallScore))")
@@ -538,7 +539,7 @@ struct TopIndieFilmmakersSection: View {
                         .buttonStyle(PlainButtonStyle())
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 20)
                 .background(AppTheme.Colors.background)
             }
         }
@@ -574,8 +575,8 @@ struct TopMyChannelsSection: View {
             .padding(.horizontal, 20)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 16) {
-                    ForEach(rankings, id: \.id) { channel in
+                LazyHStack(alignment: .top, spacing: 16) {
+                    ForEach(rankings.prefix(12), id: \.id) { channel in
                         Button {
                             HapticManager.shared.impact(style: .medium)
                             let vids = sourceVideos.filter { matchesCreator($0, name: channel.name) }
@@ -586,7 +587,7 @@ struct TopMyChannelsSection: View {
                         .buttonStyle(PlainButtonStyle())
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 20)
                 .background(AppTheme.Colors.background)
             }
         }
@@ -633,14 +634,12 @@ func stableFilmSelection(seed: String, count: Int) -> [FreeMovie] {
 
 struct TopArtistsListView: View {
     let onDismiss: () -> Void
+    var sourceVideos: [Video] = []
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var rankService = TopRankMLService.shared
 
     private var orderedRankings: [TopRankedUser] {
-        if !AppConfig.Features.enableThirdPartyCatalog {
-            return rankService.topArtists
-        }
-        return rankService.topArtists.isEmpty ? TopRankMLService.fallbackTopArtists : rankService.topArtists
+        rankService.topArtists.isEmpty ? TopRankMLService.fallbackTopArtists : rankService.topArtists
     }
 
     var body: some View {
@@ -648,18 +647,11 @@ struct TopArtistsListView: View {
             List {
                 ForEach(orderedRankings, id: \.id) { artist in
                     NavigationLink {
-                        ArtistPageView(
-                            artist: Artist(
-                                id: artist.id,
-                                name: artist.name,
-                                slug: artist.name.lowercased().replacingOccurrences(of: " ", with: "-"),
-                                avatarURL: URL(string: artist.avatar),
-                                monthlyListeners: artist.totalViews
-                            ),
-                            topSongs: [],
-                            albums: [],
-                            singles: [],
-                            similarArtists: []
+                        ArtistDetailView(
+                            name: artist.name,
+                            avatarURL: artist.avatar,
+                            videos: sourceVideos.filter { matchesCreator($0, name: artist.name) },
+                            totalViews: artist.totalViews
                         )
                     } label: {
                         RankListRow(user: artist)
@@ -688,8 +680,7 @@ struct TopFilmmakersListView: View {
     @ObservedObject private var rankService = TopRankMLService.shared
 
     private var orderedRankings: [TopRankedUser] {
-        guard AppConfig.Features.enableThirdPartyCatalog else { return [] }
-        return rankService.topFilmmakers.isEmpty ? TopRankMLService.fallbackTopFilmmakers : rankService.topFilmmakers
+        rankService.topFilmmakers.isEmpty ? TopRankMLService.fallbackTopFilmmakers : rankService.topFilmmakers
     }
 
     var body: some View {
@@ -728,13 +719,11 @@ struct TopFilmmakersListView: View {
 
 struct TopChannelsListView: View {
     let onDismiss: () -> Void
+    var sourceVideos: [Video] = []
     @ObservedObject private var rankService = TopRankMLService.shared
 
     private var orderedRankings: [TopRankedUser] {
-        if !AppConfig.Features.enableThirdPartyCatalog {
-            return rankService.topChannels
-        }
-        return rankService.topChannels.isEmpty ? TopRankMLService.fallbackTopChannels : rankService.topChannels
+        rankService.topChannels.isEmpty ? TopRankMLService.fallbackTopChannels : rankService.topChannels
     }
 
     var body: some View {
@@ -747,7 +736,7 @@ struct TopChannelsListView: View {
                             avatarURL: channel.avatar,
                             subscribers: channel.subscribers,
                             totalViews: channel.totalViews,
-                            videos: []
+                            videos: sourceVideos.filter { matchesCreator($0, name: channel.name) }
                         )
                     } label: {
                         RankListRow(
@@ -915,9 +904,6 @@ struct ForYouSection: View {
         if video.id.hasPrefix("free_") || video.id.hasPrefix("featured_") || video.id.hasPrefix("yt_") { return false }
         let title = video.title.lowercased()
         if title.contains("cooking with kya") || title.contains("screen recording 2025") { return false }
-        if name == "shot by keonta" || username == "sbkeonta_" || username == "shotbykeonta" || username == "keontapeat" {
-            return false
-        }
         let url = video.videoURL.lowercased()
         guard !url.isEmpty, !url.hasPrefix("file://") else { return false }
         if !AppConfig.Features.enableThirdPartyCatalog {
@@ -1163,6 +1149,48 @@ struct UltraThermonuclearFABContent: View {
                 rotationAngle = 360
             }
         }
+    }
+}
+
+struct HomeFeedRow: View {
+    let video: Video
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            MultiSourceAsyncImage(
+                urls: video.posterCandidates,
+                content: { image in
+                    image
+                        .resizable()
+                        .scaledToFill()
+                },
+                placeholder: {
+                    AppTheme.Colors.surface
+                }
+            )
+            .frame(width: 160, height: 90)
+            .thumbnailCrop(width: 160, height: 90, cornerRadius: 10)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(video.title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(AppTheme.Colors.textPrimary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                LiveCreatorName(creatorId: video.creator.id, fallback: video.creator.displayName)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(AppTheme.Colors.textSecondary)
+                Text(video.formattedViewCount)
+                    .font(.system(size: 12))
+                    .foregroundColor(AppTheme.Colors.textTertiary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 20)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(video.title), \(video.creator.displayName)")
+        .accessibilityHint("Plays this video")
     }
 }
 

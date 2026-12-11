@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ProfessionalCommentsSheet: View {
     let video: Video
+    var focusComposerOnAppear: Bool = false
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var appState: AppState
     @State private var newComment = ""
@@ -74,7 +75,14 @@ struct ProfessionalCommentsSheet: View {
             }
             .navigationBarHidden(true)
         }
-        .onAppear { startListening() }
+        .onAppear {
+            startListening()
+            if focusComposerOnAppear {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    isTextFieldFocused = true
+                }
+            }
+        }
         .onDisappear { stopListening() }
     }
 
@@ -235,6 +243,12 @@ struct ProfessionalCommentsSheet: View {
                     newComment = ""
                     isPosting = false
                     HapticManager.shared.impact(style: .medium)
+                    HapticManager.shared.notification(type: .success)
+                    NotificationCenter.default.post(
+                        name: .flickCommentPosted,
+                        object: nil,
+                        userInfo: ["videoId": video.id]
+                    )
                 }
             } catch {
                 await MainActor.run {

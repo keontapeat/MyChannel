@@ -16,6 +16,12 @@ enum MoviePlaybackResolver {
     }
 
     static func directPlayableURL(for movie: FreeMovie) -> URL? {
+        if let publicDomain = publicDomainPlayableURL(for: movie) {
+            return publicDomain
+        }
+        // Preview mode shows the poster and trailer only. Licensed full movie files
+        // wait until the catalog license flag is on.
+        guard AppConfig.Features.enableThirdPartyCatalog else { return nil }
         if let url = URL(string: movie.streamURL),
            ["mp4", "m3u8"].contains(url.pathExtension.lowercased()),
            !isTrailerURL(url) {
@@ -42,7 +48,17 @@ enum MoviePlaybackResolver {
               let url = URL(string: movie.streamURL),
               let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
               !["mp4", "m3u8"].contains(url.pathExtension.lowercased()) else { return nil }
+        let host = url.host?.lowercased() ?? ""
+        // Never push movie trailers out to the YouTube app — play in TrailerPlayerView.
+        if host.contains("youtube.com") || host.contains("youtu.be") { return nil }
         return url
+    }
+
+    static func shouldPlayTrailerInApp(for movie: FreeMovie) -> Bool {
+        if let trailer = movie.trailerURL, !trailer.isEmpty { return true }
+        guard let url = URL(string: movie.streamURL) else { return false }
+        let host = url.host?.lowercased() ?? ""
+        return host.contains("youtube.com") || host.contains("youtu.be")
     }
 
     static func videoIfDirect(from movie: FreeMovie, creator: User = User.defaultUser) -> Video? {
@@ -67,8 +83,14 @@ enum MoviePlaybackResolver {
             contentSource: .archive,
             contentRating: ratingFromString(movie.rating),
             language: movie.language,
+            subtitles: captionTracks(for: movie),
             isVerified: true
         )
+    }
+
+    private static func captionTracks(for movie: FreeMovie) -> [Video.SubtitleTrack]? {
+        guard let url = ArchivePublicDomainService.captionURL(for: movie.id) else { return nil }
+        return [Video.SubtitleTrack(language: "English", languageCode: "en", url: url, isDefault: true)]
     }
 
     static func video(from movie: FreeMovie, creator: User = User.defaultUser) -> Video {
@@ -128,6 +150,19 @@ enum MoviePlaybackResolver {
         case "NC-17", "NC17": return .NC17
         default: return nil
         }
+    }
+
+    /// Full-length archive.org file discovered as public domain (`ia-pd-` ids).
+    /// Studio trailers and the licensed third-party catalog stay on their own flag.
+    private static func publicDomainPlayableURL(for movie: FreeMovie) -> URL? {
+        guard AppConfig.Features.enablePublicDomainMovies else { return nil }
+        guard movie.id.hasPrefix("ia-pd-"),
+              movie.streamingSource == .internetArchive,
+              let url = URL(string: movie.streamURL),
+              url.host?.lowercased().contains("archive.org") == true,
+              ["mp4", "m3u8"].contains(url.pathExtension.lowercased()),
+              !isTrailerURL(url) else { return nil }
+        return url
     }
 
     private static func directStreamURL(for movie: FreeMovie) -> URL? {

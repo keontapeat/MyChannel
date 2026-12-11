@@ -82,10 +82,8 @@ class PushNotificationService: NSObject, ObservableObject, UNUserNotificationCen
     private let smartScheduler = SmartNotificationScheduler()
     private let personalizationEngine = NotificationPersonalizationEngine()
     
-    // Check if push notifications are available (requires paid Apple Developer Program)
     private var isPushNotificationsAvailable: Bool {
-        // For personal development teams, push notifications are not available
-        return false
+        return true
     }
     private let analyticsTracker = NotificationAnalyticsTracker()
     
@@ -314,12 +312,6 @@ class PushNotificationService: NSObject, ObservableObject, UNUserNotificationCen
     }
     
     private func setupRemoteNotifications() async {
-        // Only register for remote notifications if they are available
-        guard isPushNotificationsAvailable else {
-            print("⚠️ Remote notifications not available - requires paid Apple Developer Program membership")
-            return
-        }
-        
         await MainActor.run {
             #if !targetEnvironment(simulator)
             UIApplication.shared.registerForRemoteNotifications()
@@ -494,15 +486,27 @@ class PushNotificationService: NSObject, ObservableObject, UNUserNotificationCen
     }
 
     // MARK: - Subscription topics (client-side stub)
+
+    /// Subscribes to FCM creator topic only after the user has explicitly granted
+    /// notification permission (Guideline 4.5.4). Subscribing without permission
+    /// counts as "sending push notifications without consent."
     @objc private func subscribeToCreator(_ note: Notification) {
-        let (ownerUid, creatorName) = parseCreatorInfo(note.object)
-        let topic = topicName(ownerUid: ownerUid, name: creatorName)
-        print("[Push] Subscribe to creator notifications: name=\(creatorName) uid=\(ownerUid ?? "nil") -> topic \(topic)")
-        #if canImport(FirebaseMessaging)
-        Messaging.messaging().subscribe(toTopic: topic) { error in
-            if let error = error { print("[Push] subscribe error: \(error)") }
+        // Guard: only subscribe if the user has already granted permission.
+        Task {
+            let status = await getAuthorizationStatus()
+            guard status == .authorized || status == .provisional else {
+                print("[Push] Skipping topic subscribe — permission not granted (status: \(status))")
+                return
+            }
+            let (ownerUid, creatorName) = parseCreatorInfo(note.object)
+            let topic = topicName(ownerUid: ownerUid, name: creatorName)
+            print("[Push] Subscribe to creator notifications: name=\(creatorName) uid=\(ownerUid ?? "nil") -> topic \(topic)")
+            #if canImport(FirebaseMessaging)
+            Messaging.messaging().subscribe(toTopic: topic) { error in
+                if let error = error { print("[Push] subscribe error: \(error)") }
+            }
+            #endif
         }
-        #endif
     }
 
     @objc private func unsubscribeFromCreator(_ note: Notification) {

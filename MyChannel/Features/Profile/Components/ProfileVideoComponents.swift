@@ -1,6 +1,7 @@
 // ⚡ PERFORMANCE: Extracted from ProfileVideosView.swift — independent compilation unit.
 // All card/toolbar/table components compile in parallel with the 513-line main view.
 import SwiftUI
+import UIKit
 
 // MARK: - Profile Video Card
 struct ProfileVideoCard: View {
@@ -8,6 +9,8 @@ struct ProfileVideoCard: View {
     var ownerId: String? = nil
     var isInManagementMode: Bool = false
     var isSelectedInManagement: Bool = false
+    var showsCreatorStatus: Bool = false
+    var onCreatorFix: (() -> Void)? = nil
     @EnvironmentObject private var appState: AppState
     @State private var showOptions = false
     @State private var showShareSheet = false
@@ -81,6 +84,10 @@ struct ProfileVideoCard: View {
                 .font(.system(size: 12))
                 .foregroundStyle(AppTheme.Colors.textSecondary)
                 .frame(height: 16, alignment: .center) // keeps rows even
+
+                if showsCreatorStatus {
+                    CreatorVideoStatusLine(video: video, onTap: onCreatorFix)
+                }
             }
         }
         .accessibilityElement(children: .combine)
@@ -155,6 +162,20 @@ struct ProfileVideoCard: View {
                 Label("Share", systemImage: "square.and.arrow.up")
             }
 
+            Button {
+                UIPasteboard.general.string = video.link
+                HapticManager.shared.notification(type: .success)
+                NotificationCenter.default.post(name: NSNotification.Name("ShowToast"), object: "Link copied")
+            } label: {
+                Label("Copy link", systemImage: "link")
+            }
+
+            Button {
+                NotificationCenter.default.post(name: .openVideoFromHistory, object: video)
+            } label: {
+                Label("Comments", systemImage: "bubble.left.and.bubble.right")
+            }
+
             if let ownerId, ownerId == video.creator.id {
                 if PinnedVideosStore.shared.isPinned(video.id, for: ownerId) {
                     Button {
@@ -185,14 +206,20 @@ struct ProfileVideoCard: View {
 
     @ViewBuilder
     private func thumbnailView() -> some View {
-        MultiSourceAsyncImage(
-            urls: video.posterCandidates,
-            content: { image in
-                image.resizable().scaledToFill().transition(.opacity.combined(with: .scale))
-            },
-            placeholder: { placeholder }
-        )
-        .clipped()
+        if video.isOwnerIntroVideo {
+            Image("ShotByKeontaThumbnail")
+                .resizable()
+                .scaledToFill()
+        } else {
+            MultiSourceAsyncImage(
+                urls: video.posterCandidates,
+                content: { image in
+                    image.resizable().scaledToFill().transition(.opacity.combined(with: .scale))
+                },
+                placeholder: { placeholder }
+            )
+            .thumbnailOverscan()
+        }
     }
     
     private var placeholder: some View {
@@ -429,11 +456,52 @@ struct ProfileBulkActionButton: View {
 }
 
 // MARK: - Full-width single video card (YouTube-like sleek design)
+struct CreatorVideoStatusLine: View {
+    let video: Video
+    var onTap: (() -> Void)? = nil
+
+    private var label: String? {
+        guard let gap = CreatorAttentionFilter.firstGap(for: video) else { return nil }
+        switch gap {
+        case .needsTitle: return "Strengthen the title"
+        case .needsDescription: return "Add a description"
+        case .needsTags: return "Add tags"
+        case .needsThumbnail: return "Add a thumbnail"
+        case .needsChapters: return "Add chapters"
+        case .needsEndScreen: return "Add an end screen"
+        case .needsCaptions: return "Add captions"
+        case .commentsOff: return "Comments off"
+        case .unpublished:
+            if video.scheduledAt != nil { return "Scheduled" }
+            if video.visibility == .private { return "Private" }
+            return "Unlisted"
+        }
+    }
+
+    var body: some View {
+        if let label {
+            Button {
+                HapticManager.shared.impact(style: .light)
+                onTap?()
+            } label: {
+                Text(label)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(AppTheme.Colors.primary)
+                    .lineLimit(1)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Fix \(label)")
+        }
+    }
+}
+
 struct FullWidthVideoCard: View {
     let video: Video
     var ownerId: String? = nil
     var isInManagementMode: Bool = false
     var isSelectedInManagement: Bool = false
+    var showsCreatorStatus: Bool = false
+    var onCreatorFix: (() -> Void)? = nil
     var onTapOverride: (() -> Void)? = nil
     @EnvironmentObject private var appState: AppState
     @State private var showOptions = false
@@ -449,9 +517,15 @@ struct FullWidthVideoCard: View {
             ZStack(alignment: .bottomTrailing) {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(AppTheme.Colors.textTertiary.opacity(0.12))
-                    .overlay(
-                        FullWidthThumb(urls: video.posterCandidates)
-                    )
+                    .overlay {
+                        if video.isOwnerIntroVideo {
+                            Image("ShotByKeontaThumbnail")
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            FullWidthThumb(urls: video.posterCandidates)
+                        }
+                    }
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .frame(width: 120, height: 68)
@@ -477,7 +551,7 @@ struct FullWidthVideoCard: View {
                     .multilineTextAlignment(.leading)
                 
                 HStack(spacing: 4) {
-                    Text(video.creator.displayName)
+                    LiveCreatorName(creatorId: video.creator.id, fallback: video.creator.displayName)
                     Text("•")
                     HStack(spacing: 2) {
                         ReactiveViewCountText(videoId: video.id, initialCount: video.viewCount)
@@ -489,6 +563,10 @@ struct FullWidthVideoCard: View {
                 .font(.system(size: 12))
                 .foregroundStyle(AppTheme.Colors.textSecondary)
                 .lineLimit(1)
+
+                if showsCreatorStatus {
+                    CreatorVideoStatusLine(video: video, onTap: onCreatorFix)
+                }
             }
             
             Spacer()
@@ -619,6 +697,20 @@ struct FullWidthVideoCard: View {
                 Label("Share", systemImage: "square.and.arrow.up")
             }
 
+            Button {
+                UIPasteboard.general.string = video.link
+                HapticManager.shared.notification(type: .success)
+                NotificationCenter.default.post(name: NSNotification.Name("ShowToast"), object: "Link copied")
+            } label: {
+                Label("Copy link", systemImage: "link")
+            }
+
+            Button {
+                NotificationCenter.default.post(name: .openVideoFromHistory, object: video)
+            } label: {
+                Label("Comments", systemImage: "bubble.left.and.bubble.right")
+            }
+
             if let ownerId, ownerId == video.creator.id {
                 if PinnedVideosStore.shared.isPinned(video.id, for: ownerId) {
                     Button {
@@ -681,7 +773,7 @@ struct FullWidthThumb: View {
             },
             placeholder: { placeholder }
         )
-        .clipped()
+        .thumbnailOverscan()
     }
     private var placeholder: some View {
         Image(systemName: "photo.on.rectangle.angled")
@@ -726,6 +818,7 @@ struct ProfileVideoContextPreviewCard: View {
                                 }
                             }
                         )
+                        .thumbnailOverscan()
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .aspectRatio(16 / 9, contentMode: .fit)

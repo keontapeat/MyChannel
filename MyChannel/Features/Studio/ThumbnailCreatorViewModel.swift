@@ -131,22 +131,7 @@ class ThumbnailCreatorViewModel: ObservableObject {
         defer { isAnalyzing = false }
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         
-        analysis = ThumbnailAnalysis(
-            score: Int.random(in: 70...95),
-            readability: "High",
-            emotionalImpact: "Strong",
-            clickPotential: "Excellent",
-            clickPrediction: Int.random(in: 65...95),
-            textReadability: Int.random(in: 70...100),
-            faceScore: Int.random(in: 60...90),
-            colorScore: Int.random(in: 75...95),
-            suggestions: [
-                "Text is clear and bold ✓",
-                "Good use of contrast",
-                "Consider adding a subtle shadow to face",
-                "Color scheme is eye-catching"
-            ]
-        )
+        analysis = nil
     }
     
     func analyzeThumbnail() async {

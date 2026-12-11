@@ -33,6 +33,7 @@ struct FloatingMiniPlayer: View {
         if let video = globalPlayer.currentVideo,
            !globalPlayer.showingFullscreen,
            !globalPlayer.isCleanedUp,
+           !globalPlayer.usesSystemPictureInPicture,
            globalPlayer.player != nil {
             
             GeometryReader { geometry in
@@ -62,8 +63,6 @@ struct FloatingMiniPlayer: View {
                             )
                         }
                     }
-                    .drawingGroup(opaque: false, colorMode: .linear)  // 🔥 OPTIMIZED: Better rendering
-                    .compositingGroup()
                     .allowsHitTesting(true)
             }
             .zIndex(10000)
@@ -110,9 +109,6 @@ struct FloatingMiniPlayer: View {
                     .aspectRatio(16/9, contentMode: .fit)
                     .allowsHitTesting(false)
                     .clipped()
-                    // 🔥 FIX: Prevent video glitching - ensure proper rendering
-                    .drawingGroup() // Optimize rendering performance
-                    .compositingGroup() // Isolate rendering context
             } else {
                 thumbnailView
             }

@@ -1,6 +1,15 @@
 import SwiftUI
 import Combine
 
+private struct MusicCarouselArtist: Identifiable, Hashable {
+    /// Stable identity — asset name, not carousel index (avoids wrong artist on tap).
+    var id: String { avatar }
+    let name: String
+    let avatar: String
+    let views: Int
+    let city: String?
+}
+
 // MARK: - Music Section (Artists Carousel)
 struct MinimalMusicSection: View {
     var onOpenArtistMusicProfile: (CatalogArtist) -> Void
@@ -35,7 +44,10 @@ struct MinimalMusicSection: View {
         "Krispylife Kidd": 1477569694,
         "KrispyLife Kidd": 1477569694,
         "Clean Up Man": 1538452293,
+        "Klean Up Man": 1538452293,
+        "Kleanup Man": 1538452293,
         "Eightball Tank": 1492591865,
+        "$haun Da Don": FeaturedFriendArtist.shaunDaDonLocalId,
         "Ysr Gramz": 1490787471,
         "YSR Gramz": 1490787471,
         "Babii Moe": 1507109510,
@@ -97,6 +109,8 @@ struct MinimalMusicSection: View {
     private var allArtists: [(name: String, avatar: String, views: Int, city: String?)] {
         // 🎵 LOCAL ARTISTS WITH ASSETS - Using local images for fast loading!
         let localArtists: [(String,String,Int,String?)] = [
+            ("Baby Ju", "BabyJuAvatar", 210_000, "Michigan"),
+            ("$haun Da Don", "ShaunDaDonCover", 0, nil),
             ("Ysr Gramz", "YsrGramzAvatar", 290_000, nil),
             ("Krispylife Kidd", "KrispylifeKiddAvatar", 288_000, nil),
             ("Kleanup Man", "KleanupManAvatar", 287_000, "Detroit, MI"),
@@ -134,7 +148,6 @@ struct MinimalMusicSection: View {
             ("Hotboy Curry", "HotboyCurryAvatar", 285_000, nil),
             ("Twyce Marshall", "TwyceMarshallAvatar", 275_000, nil),
             ("Bae Shanicee", "BaeShaniceeAvatar", 200_000, nil),
-            ("Báby Ju", "BabyJuAvatar", 210_000, nil),
             ("HTG Nook", "HTGNookAvatar", 215_600, "Flint, MI"),
             ("Scatz Ripky", "ScatzAvatar", 346_300, "Flint, MI"),
             ("Faneto Rich", "FanetoRichAvatar", 250_000, "Buc Town"),
@@ -211,12 +224,33 @@ struct MinimalMusicSection: View {
             }
         }
         
-        return ordered
+        return pinBabyJuFirst(ordered)
     }
 
-    private var artists: [(name: String, avatar: String, views: Int, city: String?)] {
-        // Allow all artists - UI will show fallback if image doesn't exist
-        allArtists
+    /// Home Music row — Baby Ju always leads the carousel (dedup may still leave a duplicate name variant).
+    private func pinBabyJuFirst(_ items: [(String, String, Int, String?)]) -> [(String, String, Int, String?)] {
+        guard let idx = items.firstIndex(where: { $0.1 == "BabyJuAvatar" }) else { return items }
+        var copy = items
+        let babyJu = copy.remove(at: idx)
+        copy.insert(babyJu, at: 0)
+        return copy
+    }
+
+    private var artists: [MusicCarouselArtist] {
+        allArtists.map { MusicCarouselArtist(name: $0.name, avatar: $0.avatar, views: $0.views, city: $0.city) }
+    }
+    
+    private func openMusicProfile(for item: MusicCarouselArtist) {
+        let catalogName: String
+        switch item.avatar {
+        case "BabyJuAvatar":
+            catalogName = "Baby Ju"
+        case "ShaunDaDonCover":
+            catalogName = "$haun Da Don"
+        default:
+            catalogName = item.name
+        }
+        onOpenArtistMusicProfile(catalogArtistFor(name: catalogName, avatar: item.avatar))
     }
 
     var body: some View {
@@ -236,74 +270,81 @@ struct MinimalMusicSection: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 16) {
-                    ForEach(Array(artists.enumerated()), id: \.offset) { _, a in
+                    ForEach(artists) { artist in
                         Button {
-                            let artist = catalogArtistFor(name: a.name, avatar: a.avatar)
-                            onOpenArtistMusicProfile(artist)
+                            openMusicProfile(for: artist)
                         } label: {
                             VStack(alignment: .leading, spacing: 8) {
-                                // Check if it's a local asset or URL
-                                if a.avatar.hasPrefix("http") {
-                                    AppAsyncImage(url: URL(string: a.avatar)) { img in
-                                        img
-                                            .resizable()
-                                            .scaledToFill()
-                                            .frame(width: 120, height: 180)
-                                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    } placeholder: {
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .fill(Color(.systemGray6))
-                                            .frame(width: 120, height: 180)
-                                    }
-                                } else {
-                                    // Local asset image with fallback
-                                    Group {
-                                        if let uiImage = UIImage(named: a.avatar) {
-                                            Image(uiImage: uiImage)
-                                                .resizable()
-                                                .scaledToFill()
-                                                .frame(width: 120, height: 180)
-                                                .offset(y: a.avatar == "MbkCariAvatar" ? 15 : 0) // Shift Mbk Cari image down to show face
-                                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                        } else {
-                                            // Fallback placeholder if asset not found
-                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                                .fill(
-                                                    LinearGradient(
-                                                        colors: [Color(.systemGray5), Color(.systemGray6)],
-                                                        startPoint: .topLeading,
-                                                        endPoint: .bottomTrailing
-                                                    )
-                                                )
-                                                .frame(width: 120, height: 180)
-                                                .overlay(
-                                                    Image(systemName: "person.circle.fill")
-                                                        .font(.system(size: 40))
-                                                        .foregroundColor(.secondary)
-                                                )
-                                        }
-                                    }
-                                }
-
+                                musicCardArtwork(avatar: artist.avatar)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(a.name)
+                                    Text(artist.name)
                                         .font(.system(size: 12, weight: .medium))
                                         .foregroundColor(.primary)
                                         .lineLimit(1)
                                         .frame(width: 120, alignment: .leading)
-                                    Text("\(format(a.views)) total views")
-                                        .font(.system(size: 10))
-                                        .foregroundColor(.secondary)
-                                        .lineLimit(1)
-                                        .frame(width: 120, alignment: .leading)
+                                    if artist.views > 0 {
+                                        Text("\(format(artist.views)) total views")
+                                            .font(.system(size: 10))
+                                            .foregroundColor(.secondary)
+                                            .lineLimit(1)
+                                            .frame(width: 120, alignment: .leading)
+                                    }
                                 }
                             }
+                            .frame(width: 120)
+                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(PlainButtonStyle())
+                        .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal, 20)
             }
+        }
+    }
+
+    /// Art stays inside 120×180 — cropping via clip, not `.offset`, so neighbors never steal taps.
+    @ViewBuilder
+    private func musicCardArtwork(avatar: String) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        if avatar.hasPrefix("http") {
+            AppAsyncImage(url: URL(string: avatar)) { img in
+                img.resizable().scaledToFill()
+            } placeholder: {
+                Color(.systemGray6)
+            }
+            .frame(width: 120, height: 180)
+            .clipShape(shape)
+        } else if let uiImage = UIImage(named: avatar) {
+            ZStack {
+                Image(uiImage: uiImage)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(
+                        width: avatar == "ShaunDaDonCover" ? 156 : 120,
+                        height: avatar == "MbkCariAvatar" ? 210 : 180
+                    )
+                    .offset(
+                        x: avatar == "ShaunDaDonCover" ? 18 : 0,
+                        y: avatar == "MbkCariAvatar" ? 15 : 0
+                    )
+            }
+            .frame(width: 120, height: 180)
+            .clipShape(shape)
+        } else {
+            shape
+                .fill(
+                    LinearGradient(
+                        colors: [Color(.systemGray5), Color(.systemGray6)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .frame(width: 120, height: 180)
+                .overlay(
+                    Image(systemName: "person.circle.fill")
+                        .font(.system(size: 40))
+                        .foregroundColor(.secondary)
+                )
         }
     }
 

@@ -4,6 +4,33 @@ import Foundation
 // These are your real friends/artists that show first in "Pinned Artists"
 // Each maps to a real Apple Music artist ID so their music loads via iTunes API
 
+struct FeaturedFriendTrack {
+    let id: Int
+    let title: String
+    let artist: String
+    let artworkURL: String
+    let previewURL: String?
+    let watchURL: String?
+    let duration: String
+    let viewCount: String
+    let credit: String?
+
+    func song(artistId: Int) -> CatalogSong {
+        CatalogSong(
+            id: id,
+            title: title,
+            artist: artist,
+            artworkUrl: artworkURL,
+            previewUrl: previewURL,
+            trackViewUrl: watchURL,
+            collectionName: nil,
+            primaryGenreName: nil,
+            releaseDate: nil,
+            artistId: artistId
+        )
+    }
+}
+
 struct FeaturedFriendArtist {
     let appleMusicId: Int
     let name: String
@@ -13,14 +40,48 @@ struct FeaturedFriendArtist {
     let followerCount: String
     let monthlyListeners: String
     let playCount: String
+    /// Local page. Do not look this id up on Apple Music.
+    let isLocalOnly: Bool
+    let knownReleaseTitle: String?
+    let headerVideoName: String?
+    let localTracks: [FeaturedFriendTrack]
+
+    init(
+        appleMusicId: Int,
+        name: String,
+        profileImageURL: String,
+        location: String,
+        genres: [String],
+        followerCount: String,
+        monthlyListeners: String,
+        playCount: String,
+        isLocalOnly: Bool = false,
+        knownReleaseTitle: String? = nil,
+        headerVideoName: String? = nil,
+        localTracks: [FeaturedFriendTrack] = []
+    ) {
+        self.appleMusicId = appleMusicId
+        self.name = name
+        self.profileImageURL = profileImageURL
+        self.location = location
+        self.genres = genres
+        self.followerCount = followerCount
+        self.monthlyListeners = monthlyListeners
+        self.playCount = playCount
+        self.isLocalOnly = isLocalOnly
+        self.knownReleaseTitle = knownReleaseTitle
+        self.headerVideoName = headerVideoName
+        self.localTracks = localTracks
+    }
     
     /// Convert to CatalogArtist for navigation
     var catalogArtist: CatalogArtist {
         let validImage = profileImageURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : profileImageURL
+        let link: String? = (isLocalOnly || appleMusicId <= 0) ? nil : "https://music.apple.com/us/artist/\(appleMusicId)"
         return CatalogArtist(
             id: appleMusicId,
             name: name,
-            linkUrl: "https://music.apple.com/us/artist/\(appleMusicId)",
+            linkUrl: link,
             artworkUrl: validImage
         )
     }
@@ -29,6 +90,79 @@ struct FeaturedFriendArtist {
 // MARK: - Your Friends List
 
 extension FeaturedFriendArtist {
+
+    /// Not an Apple Music artist id. Keeps his page off other catalogs.
+    static let shaunDaDonLocalId = -1551
+
+    /// Four channel videos, newest first, then the two Murakulous features.
+    static let shaunDaDonTracks: [FeaturedFriendTrack] = [
+        FeaturedFriendTrack(
+            id: -155101,
+            title: "$HAUN DA DON GET $$$/ CA$H RULES!",
+            artist: "$haun Da Don",
+            artworkURL: "https://i.ytimg.com/vi/aTDOdRTp1QY/hqdefault.jpg",
+            previewURL: nil,
+            watchURL: "https://www.youtube.com/watch?v=aTDOdRTp1QY",
+            duration: "2:49",
+            viewCount: "40",
+            credit: nil
+        ),
+        FeaturedFriendTrack(
+            id: -155102,
+            title: "$HAUN DA DON $20.00",
+            artist: "$haun Da Don",
+            artworkURL: "https://i.ytimg.com/vi/Ffjs3evKvFQ/hqdefault.jpg",
+            previewURL: nil,
+            watchURL: "https://www.youtube.com/watch?v=Ffjs3evKvFQ",
+            duration: "3:49",
+            viewCount: "68",
+            credit: nil
+        ),
+        FeaturedFriendTrack(
+            id: -155103,
+            title: "$HAUN DON THE MONEY SONG PREVIEW!!",
+            artist: "$haun Da Don",
+            artworkURL: "https://i.ytimg.com/vi/kuNymD8I4KA/hqdefault.jpg",
+            previewURL: nil,
+            watchURL: "https://www.youtube.com/watch?v=kuNymD8I4KA",
+            duration: "2:16",
+            viewCount: "39",
+            credit: nil
+        ),
+        FeaturedFriendTrack(
+            id: -155104,
+            title: "$HAUN DON THE MONEY SONG!!!",
+            artist: "$haun Da Don",
+            artworkURL: "https://i.ytimg.com/vi/W2Uk6Dok4mY/hqdefault.jpg",
+            previewURL: nil,
+            watchURL: "https://www.youtube.com/watch?v=W2Uk6Dok4mY",
+            duration: "6:04",
+            viewCount: "277",
+            credit: nil
+        ),
+        FeaturedFriendTrack(
+            id: 1793461141,
+            title: "Streetz F Wit Me (feat. $haun Don)",
+            artist: "Murakulous",
+            artworkURL: "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/c5/ea/ff/c5eaff6e-29af-6a8b-dd68-59e3adffe393/artwork.jpg/600x600bb.jpg",
+            previewURL: "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/25/f3/71/25f37158-c28b-6ce2-3dc6-83254543eb9f/mzaf_3385442950927216924.plus.aac.p.m4a",
+            watchURL: "https://music.apple.com/us/album/streetz-f-wit-me-feat-%24haun-don/1793461011?i=1793461141",
+            duration: "3:26",
+            viewCount: "811",
+            credit: "Murakulous"
+        ),
+        FeaturedFriendTrack(
+            id: 1793461023,
+            title: "Taking Ova (feat. Bucc & $haun Don)",
+            artist: "Murakulous",
+            artworkURL: "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/c5/ea/ff/c5eaff6e-29af-6a8b-dd68-59e3adffe393/artwork.jpg/600x600bb.jpg",
+            previewURL: "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/d3/7e/25/d37e254f-3c23-4045-7235-fc87c4c7f9d9/mzaf_2772323349740394899.plus.aac.p.m4a",
+            watchURL: "https://music.apple.com/us/album/taking-ova-feat-bucc-%24haun-don/1793461011?i=1793461023",
+            duration: "3:40",
+            viewCount: "",
+            credit: "Murakulous"
+        )
+    ]
     
     /// Featured friend artists — pinned slots on the Pinned Artists section
     static let friends: [FeaturedFriendArtist] = [
@@ -232,13 +366,13 @@ extension FeaturedFriendArtist {
             playCount: "100K"
         ),
         
-        // 17. Clean Up Man — Apple Music ID: 1538452293
+        // 17. Klean Up Man — listed on Apple Music as Clean Up Man. ID: 1538452293
         // https://music.apple.com/us/artist/clean-up-man/1538452293
         FeaturedFriendArtist(
             appleMusicId: 1538452293,
-            name: "Clean Up Man",
-            profileImageURL: "https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/57/00/f3/5700f331-2d06-7f5d-cb98-43970fd52874/14UMGIM00860.rgb.jpg/1000x1000bb.jpg",
-            location: "Michigan",
+            name: "Klean Up Man",
+            profileImageURL: "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/6e/04/31/6e04319d-84dc-898e-6cf5-4b5d2ff5dfce/artwork.jpg/1000x1000bb.jpg",
+            location: "Beecher, Michigan",
             genres: ["Hip-Hop", "Michigan Rap"],
             followerCount: "18K",
             monthlyListeners: "35K",
@@ -258,6 +392,22 @@ extension FeaturedFriendArtist {
             playCount: "900K"
         ),
         
+        // $haun Da Don — local page, immediately before Ysr Gramz. No Apple Music artist page.
+        FeaturedFriendArtist(
+            appleMusicId: shaunDaDonLocalId,
+            name: "$haun Da Don",
+            profileImageURL: "asset://ShaunDaDonCover",
+            location: "",
+            genres: ["Hip-Hop"],
+            followerCount: "12",
+            monthlyListeners: "",
+            playCount: "",
+            isLocalOnly: true,
+            knownReleaseTitle: "$HAUN DA DON GET $$$/ CA$H RULES!",
+            headerVideoName: "IMG_1551",
+            localTracks: shaunDaDonTracks
+        ),
+
         // 19. Ysr Gramz — Apple Music ID: 1490787471
         // https://music.apple.com/us/artist/ysr-gramz/1490787471
         FeaturedFriendArtist(

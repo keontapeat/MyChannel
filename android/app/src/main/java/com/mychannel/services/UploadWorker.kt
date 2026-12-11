@@ -56,10 +56,27 @@ class UploadWorker @AssistedInject constructor(
         if (title.isEmpty()) return failure("A title is required.")
 
         val description = inputData.getString(KEY_DESCRIPTION).orEmpty()
-        val category = inputData.getString(KEY_CATEGORY).orEmpty()
+        val category = inputData.getString(KEY_CATEGORY).orEmpty().ifBlank { "entertainment" }
         val requestedPrivacy = inputData.getString(KEY_PRIVACY) ?: PRIVACY_PUBLIC
         val privacy = requestedPrivacy.takeIf { it in ALLOWED_PRIVACY } ?: PRIVACY_PUBLIC
         val durationSeconds = inputData.getLong(KEY_DURATION_SECONDS, 0L)
+        if (durationSeconds > 12 * 60 * 60) {
+            return failure("Video is too long (max 12 hours).")
+        }
+        val videoUri = Uri.parse(videoUriString)
+        val mime = applicationContext.contentResolver.getType(videoUri)
+        if (mime != null && !mime.startsWith("video/")) {
+            return failure("Unsupported video format.")
+        }
+        val sourceBytes = sourceSizeBytes(videoUri)
+        if (sourceBytes == 0L) return failure("This video file is empty.")
+        if (sourceBytes >= 2L * 1024 * 1024 * 1024) {
+            return failure("Video file is too large (max 2GB).")
+        }
+        val scheduledAtMs = inputData.getLong("scheduledAtMs", 0L)
+        if (scheduledAtMs > 0 && scheduledAtMs <= System.currentTimeMillis()) {
+            return failure("Choose a future publish time.")
+        }
         val thumbnailUriString = inputData.getString(KEY_THUMBNAIL_URI)
         val tags = inputData.getString(KEY_TAGS)
             .orEmpty()
@@ -68,8 +85,8 @@ class UploadWorker @AssistedInject constructor(
             .filter { it.isNotEmpty() }
         val ageRestricted = inputData.getBoolean("ageRestricted", false)
         val madeForKids = inputData.getBoolean("madeForKids", false)
+        val commentsEnabled = inputData.getBoolean("commentsEnabled", true)
         val isPremiere = inputData.getBoolean("isPremiere", false)
-        val scheduledAtMs = inputData.getLong("scheduledAtMs", 0L)
 
         // WorkManager keeps this UUID stable across retries, so a transient
         // failure cannot create duplicate Storage objects, video documents, or jobs.
@@ -117,6 +134,7 @@ class UploadWorker @AssistedInject constructor(
                 privacy = privacy,
                 ageRestricted = ageRestricted,
                 madeForKids = madeForKids,
+                commentsEnabled = commentsEnabled,
                 isPremiere = isPremiere,
                 scheduledAtMs = scheduledAtMs
             )
@@ -229,11 +247,12 @@ class UploadWorker @AssistedInject constructor(
         privacy: String,
         ageRestricted: Boolean = false,
         madeForKids: Boolean = false,
+        commentsEnabled: Boolean = true,
         isPremiere: Boolean = false,
         scheduledAtMs: Long = 0L
     ) {
         val isShort = durationSeconds in 1..SHORT_MAX_SECONDS
-        val isScheduled = isPremiere && scheduledAtMs > 0
+        val isScheduled = scheduledAtMs > System.currentTimeMillis()
         val publicationStatus = if (isScheduled) STATUS_SCHEDULED else privacy
         val isPublic = privacy == PRIVACY_PUBLIC && !isScheduled
         val document = hashMapOf<String, Any>(
@@ -242,6 +261,7 @@ class UploadWorker @AssistedInject constructor(
             "sourcePath" to sourcePath,
             "creatorId" to uid,
             "userId" to uid,
+            "ownerUid" to uid,
             "channelId" to uid,
             "channelName" to auth.currentUser?.displayName.orEmpty(),
             "channelAvatarUrl" to auth.currentUser?.photoUrl?.toString().orEmpty(),
@@ -264,10 +284,11 @@ class UploadWorker @AssistedInject constructor(
             "isPublic" to isPublic,
             "ageRestricted" to ageRestricted,
             "madeForKids" to madeForKids,
-            "commentsEnabled" to true,
+            "commentsEnabled" to commentsEnabled,
+            "allowComments" to commentsEnabled,
             "likesEnabled" to true,
             "downloadsEnabled" to false,
-            "isPremiere" to isPremiere,
+            "isPremiere" to (isPremiere && isScheduled),
             "status" to publicationStatus,
             "processingStatus" to STATUS_UPLOADED
         )
@@ -314,6 +335,12 @@ class UploadWorker @AssistedInject constructor(
             }
             null
         }.await()
+    }
+
+    private fun sourceSizeBytes(uri: Uri): Long {
+        return applicationContext.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+            descriptor.statSize
+        } ?: -1L
     }
 
     private fun failure(message: String): Result =

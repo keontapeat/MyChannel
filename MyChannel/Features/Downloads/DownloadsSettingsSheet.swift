@@ -10,10 +10,19 @@ import SwiftUI
 struct DownloadSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var offlineService = OfflineDownloadService.shared
-    @State private var downloadQuality: DownloadQuality = .high
+    @State private var qualitySetting: QualitySetting = .alwaysAsk
     @State private var wifiOnly = true
     @State private var autoDelete = false
+    @State private var smartDownloads = false
     @State private var storageLimit = 10.0
+
+    enum QualitySetting: String, CaseIterable, Identifiable {
+        case alwaysAsk = "Always ask"
+        case standard = "Standard"
+        case higher = "Higher"
+        case best = "Best"
+        var id: String { rawValue }
+    }
 
     var body: some View {
         NavigationStack {
@@ -23,51 +32,54 @@ struct DownloadSettingsView: View {
 
                 Form {
                     Section {
-                        Picker("Download quality", selection: $downloadQuality) {
-                            Text("Low (360p)").tag(DownloadQuality.low)
-                            Text("Medium (480p)").tag(DownloadQuality.medium)
-                            Text("High (720p)").tag(DownloadQuality.high)
-                            Text("HD (1080p)").tag(DownloadQuality.hd)
+                        Picker("Download quality", selection: $qualitySetting) {
+                            ForEach(QualitySetting.allCases) { setting in
+                                Text(setting.rawValue).tag(setting)
+                            }
                         }
                     } header: {
                         Text("Quality")
                     } footer: {
-                        Text("Higher quality uses more storage")
+                        Text("Always ask shows Standard, Higher, or Best each time you download. Best uses more storage.")
                     }
 
                     Section {
                         Toggle("Download over Wi-Fi only", isOn: $wifiOnly)
-                        Toggle("Auto-delete watched videos", isOn: $autoDelete)
+                        Toggle("Smart downloads", isOn: $smartDownloads)
+                        Toggle("Remove watched videos", isOn: $autoDelete)
                     } header: {
                         Text("Downloads")
                     } footer: {
-                        Text("Wi-Fi only avoids data charges. Auto-delete frees space by removing videos after you finish them.")
+                        Text("Wi-Fi only avoids cellular data. Smart downloads automatically save recommended videos over Wi-Fi.")
                     }
 
                     Section {
+                        DownloadStorageBreakdownView(
+                            downloadsBytes: offlineService.usedStorage,
+                            freeBytes: offlineService.deviceFreeStorage,
+                            totalBytes: max(offlineService.deviceTotalStorage, 1)
+                        )
+                        .padding(.vertical, 8)
+
                         VStack(alignment: .leading, spacing: 12) {
-                            Text("Storage limit: \(Int(storageLimit)) GB")
+                            Text("Available storage: \(Int(storageLimit)) GB")
                                 .font(.system(size: 15))
                                 .foregroundColor(.white)
 
                             Slider(value: $storageLimit, in: 1...50, step: 1)
-                                .tint(.blue)
+                                .tint(.white)
                         }
                         .padding(.vertical, 8)
-                    } header: {
-                        Text("Storage limit")
-                    } footer: {
-                        Text("Downloads pause when your offline library reaches this size.")
-                    }
 
-                    Section {
                         HStack {
-                            Text("Total storage used")
+                            Text("Used")
                                 .foregroundColor(.white)
                             Spacer()
                             Text(ByteCountFormatter.string(fromByteCount: offlineService.usedStorage, countStyle: .file))
                                 .foregroundColor(.gray)
                         }
+                    } header: {
+                        Text("Storage")
                     }
 
                     Section {
@@ -75,34 +87,64 @@ struct DownloadSettingsView: View {
                             Task {
                                 await offlineService.deleteAllDownloads()
                             }
+                            HapticManager.shared.notification(type: .warning)
                         }
                         .foregroundColor(.red)
                     }
                 }
                 .scrollContentBackground(.hidden)
             }
-            .navigationTitle("Download Settings")
+            .navigationTitle("Downloads")
             .navigationBarTitleDisplayMode(.inline)
             .preferredColorScheme(.dark)
             .task {
-                downloadQuality = offlineService.downloadQuality
+                offlineService.updateStorageInfo()
+                qualitySetting = currentQualitySetting()
                 wifiOnly = offlineService.downloadOnlyOnWiFi
                 autoDelete = offlineService.autoDeleteWatchedVideos
+                smartDownloads = offlineService.smartDownloadsEnabled
                 storageLimit = Double(offlineService.maxStorageLimit) / 1_000_000_000.0
             }
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Done") {
-                        offlineService.downloadQuality = downloadQuality
+                        applyQualitySetting()
                         offlineService.downloadOnlyOnWiFi = wifiOnly
                         offlineService.autoDeleteWatchedVideos = autoDelete
+                        offlineService.smartDownloadsEnabled = smartDownloads
                         offlineService.maxStorageLimit = Int64(storageLimit * 1_000_000_000.0)
+                        HapticManager.shared.impact(style: .medium)
                         dismiss()
                     }
                     .fontWeight(.semibold)
                     .foregroundColor(.white)
                 }
             }
+        }
+    }
+
+    private func currentQualitySetting() -> QualitySetting {
+        if offlineService.alwaysAskDownloadQuality { return .alwaysAsk }
+        switch offlineService.downloadQuality {
+        case .low, .medium: return .standard
+        case .high: return .higher
+        case .hd, .highest: return .best
+        }
+    }
+
+    private func applyQualitySetting() {
+        switch qualitySetting {
+        case .alwaysAsk:
+            offlineService.alwaysAskDownloadQuality = true
+        case .standard:
+            offlineService.alwaysAskDownloadQuality = false
+            offlineService.downloadQuality = .medium
+        case .higher:
+            offlineService.alwaysAskDownloadQuality = false
+            offlineService.downloadQuality = .high
+        case .best:
+            offlineService.alwaysAskDownloadQuality = false
+            offlineService.downloadQuality = .hd
         }
     }
 }

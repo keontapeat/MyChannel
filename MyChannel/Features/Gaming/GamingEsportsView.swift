@@ -64,53 +64,26 @@ struct GamingEsportsView: View {
                 await viewModel.refreshLeaderboard(for: period)
             }
         }
-        .sheet(isPresented: $showingCreateMatch) {
-            // 🔥 FIX 3.1.1/5.3.4: Gate real-money wagering behind feature flag
-            if AppConfig.Features.enableCreatorMonetization {
-                VersusMatchCreatorView()
-            } else {
-                VStack(spacing: 16) {
-                    Image(systemName: "gamecontroller")
-                        .font(.system(size: 48))
-                        .foregroundColor(.secondary)
-                    Text("Competitive Matches Coming Soon")
-                        .font(.title3.bold())
-                    Text("1v1 matches will be available in a future update.")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-                .padding()
-            }
+        .sheet(isPresented: Binding(
+            get: { AppConfig.Features.enableCreatorMonetization && showingCreateMatch },
+            set: { showingCreateMatch = $0 }
+        )) {
+            VersusMatchCreatorView()
         }
         .alert(joinAlertMessage ?? "", isPresented: $showJoinAlert) {
             Button("OK", role: .cancel) {}
         }
-        .sheet(isPresented: $showingWallet) {
-            // 🔥 FIX 3.1.1: Real-money wallet (Stripe) gated behind the same flag
-            // as wagering. Bypassing Apple IAP for funds violates Guideline 3.1.1.
-            if AppConfig.Features.enableCreatorMonetization {
-                VSWalletSheet(
-                    availableBalance: viewModel.availableBalance,
-                    initialMode: walletMode,
-                    onComplete: {
-                        Task { await viewModel.loadData() }
-                    }
-                )
-            } else {
-                VStack(spacing: 16) {
-                    Image(systemName: "wallet.pass")
-                        .font(.system(size: 48))
-                        .foregroundColor(.secondary)
-                    Text("Wallet Coming Soon")
-                        .font(.title3.bold())
-                    Text("Deposits and withdrawals will be available in a future update.")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.center)
+        .sheet(isPresented: Binding(
+            get: { AppConfig.Features.enableCreatorMonetization && showingWallet },
+            set: { showingWallet = $0 }
+        )) {
+            VSWalletSheet(
+                availableBalance: viewModel.availableBalance,
+                initialMode: walletMode,
+                onComplete: {
+                    Task { await viewModel.loadData() }
                 }
-                .padding()
-            }
+            )
         }
     }
     
@@ -742,6 +715,7 @@ struct GamingEsportsView: View {
     
     private var vsMatchesContent: some View {
         VStack(spacing: 24) {
+            if AppConfig.Features.enableCreatorMonetization {
             // Create Match Button
             Button(action: {
                 showingCreateMatch = true
@@ -759,6 +733,7 @@ struct GamingEsportsView: View {
                 .frame(height: 52)
                 .background(AppTheme.Colors.primary)
                 .cornerRadius(12)
+            }
             }
             
             // Active Matches
@@ -956,7 +931,11 @@ struct GamingEsportsView: View {
         }
     }
     
+    @ViewBuilder
     private func acceptOrViewButton(match: VSMatch) -> some View {
+        if match.opponent == nil && !AppConfig.Features.enableCreatorMonetization {
+            EmptyView()
+        } else {
         Button(action: {
             if match.opponent == nil {
                 acceptChallenge(match)
@@ -978,6 +957,7 @@ struct GamingEsportsView: View {
             .cornerRadius(10)
         }
         .disabled(acceptingMatchId == match.id)
+        }
     }
     
     private func cardBackground(match: VSMatch) -> some View {
@@ -1321,6 +1301,7 @@ struct GamingEsportsView: View {
                 .accessibilityLabel("Pending balance: \(viewModel.formattedPendingBalance)")
             }
             
+            if AppConfig.Features.enableCreatorMonetization {
             HStack(spacing: 12) {
                 Button(action: {
                     HapticManager.shared.impact(style: .medium)
@@ -1355,6 +1336,7 @@ struct GamingEsportsView: View {
                         )
                 }
                 .accessibilityLabel("Withdraw funds")
+            }
             }
         }
         .padding(24)
@@ -1502,11 +1484,7 @@ struct GamingEsportsView: View {
         // 🔒 LAUNCH GATE (real-money): accepting a challenge locks escrow. Blocked
         // for the initial release until real-money wagering is licensed/enrolled.
         // This is the money-mutating guard — never let escrow move with the flag off.
-        guard AppConfig.Features.enableCreatorMonetization else {
-            joinAlertMessage = "VS Match challenges are coming soon."
-            showJoinAlert = true
-            return
-        }
+        guard AppConfig.Features.enableCreatorMonetization else { return }
         guard acceptingMatchId == nil else { return }
         guard let userId = AuthenticationManager.shared.currentUser?.id ?? AppState.shared.currentUser?.id else {
             joinAlertMessage = "Sign in to accept challenges."

@@ -110,6 +110,41 @@ final class StoryHighlightsService: ObservableObject {
         #endif
     }
 
+    /// Removes a story ID from every highlight owned by this creator (e.g. after delete).
+    func removeStoryFromAllHighlights(storyId: String, creatorId: String) async {
+        #if canImport(FirebaseFirestore)
+        let db = Firestore.firestore()
+        do {
+            let snapshot = try await db.collection("story_highlights")
+                .whereField("creatorId", isEqualTo: creatorId)
+                .getDocuments()
+
+            for doc in snapshot.documents {
+                var storyIds = doc.data()["storyIds"] as? [String] ?? []
+                guard storyIds.contains(storyId) else { continue }
+                storyIds.removeAll { $0 == storyId }
+                if storyIds.isEmpty {
+                    try await doc.reference.delete()
+                } else {
+                    var cover = doc.data()["coverImageURL"] as? String ?? ""
+                    if cover.isEmpty, let firstId = storyIds.first {
+                        let storyDoc = try? await db.collection("stories").document(firstId).getDocument()
+                        cover = storyDoc?.data()?["mediaURL"] as? String ?? cover
+                    }
+                    try await doc.reference.setData([
+                        "storyIds": storyIds,
+                        "coverImageURL": cover,
+                        "updatedAt": FieldValue.serverTimestamp()
+                    ], merge: true)
+                }
+            }
+            await loadHighlights(creatorId: creatorId)
+        } catch {
+            print("🚨 [StoryHighlightsService] Failed to remove story from highlights: \(error.localizedDescription)")
+        }
+        #endif
+    }
+
     func updateHighlightCover(highlightId: String, coverImageURL: String) async {
         #if canImport(FirebaseFirestore)
         do {

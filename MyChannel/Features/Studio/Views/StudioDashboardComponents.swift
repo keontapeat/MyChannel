@@ -1,6 +1,9 @@
 // ⚡ PERFORMANCE: Extracted from NuclearYouTubeStudioDashboard.swift — independent compilation unit.
 // Data types, stat items, comment rows, idea rows all compile in parallel.
 import SwiftUI
+#if canImport(FirebaseFirestore)
+import FirebaseFirestore
+#endif
 
 // MARK: - Supporting Types
 struct ChartDataPoint: Identifiable {
@@ -14,6 +17,7 @@ struct StudioDashboardComment: Identifiable {
     let username: String
     let text: String
     let videoTitle: String
+    let videoId: String
     let avatarURL: String
     let timestamp: Date
 }
@@ -58,13 +62,15 @@ struct AnalyticsStatItem: View {
                 .foregroundColor(AppTheme.Colors.textSecondary)
                 .multilineTextAlignment(.center)
             
-            HStack(spacing: 2) {
-                Image(systemName: isPositive ? "arrow.up" : "arrow.down")
-                    .font(.system(size: 10, weight: .bold))
-                Text(String(format: "%.1f%%", abs(change)))
-                    .font(.system(size: 12, weight: .medium))
+            if change != 0 {
+                HStack(spacing: 2) {
+                    Image(systemName: isPositive ? "arrow.up" : "arrow.down")
+                        .font(.system(size: 10, weight: .bold))
+                    Text(String(format: "%.1f%%", abs(change)))
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .foregroundColor(isPositive ? .green : .red)
             }
-            .foregroundColor(isPositive ? .green : .red)
         }
         .frame(maxWidth: .infinity)
     }
@@ -94,6 +100,7 @@ struct VideoStatItem: View {
 
 struct StudioCommentRow: View {
     let comment: StudioDashboardComment
+    @State private var isHearted = false
     
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -134,17 +141,31 @@ struct StudioCommentRow: View {
             
             // Quick actions
             HStack(spacing: 8) {
-                Button(action: {}) {
-                    Image(systemName: "heart")
+                Button {
+                    isHearted.toggle()
+                    HapticManager.shared.impact(style: .light)
+                    #if canImport(FirebaseFirestore)
+                    Task {
+                        try? await Firestore.firestore()
+                            .collection("comments").document(comment.id)
+                            .setData(["creatorHearted": isHearted], merge: true)
+                    }
+                    #endif
+                } label: {
+                    Image(systemName: isHearted ? "heart.fill" : "heart")
                         .font(.system(size: 16))
-                        .foregroundColor(AppTheme.Colors.textSecondary)
+                        .foregroundColor(isHearted ? .red : AppTheme.Colors.textSecondary)
                 }
-                
-                Button(action: {}) {
+                .accessibilityLabel(isHearted ? "Remove heart" : "Heart comment")
+
+                NavigationLink {
+                    NuclearCommentsManagementView()
+                } label: {
                     Image(systemName: "arrowshape.turn.up.left")
                         .font(.system(size: 16))
                         .foregroundColor(AppTheme.Colors.textSecondary)
                 }
+                .accessibilityLabel("Reply in Community")
             }
         }
         .padding(.vertical, 8)
@@ -187,11 +208,6 @@ struct IdeaRow: View {
             }
             
             Spacer()
-            
-            // Trend score
-            Text("\(Int(idea.trendScore * 100))%")
-                .font(.system(size: 14, weight: .bold))
-                .foregroundColor(.orange)
         }
         .padding(.vertical, 8)
     }

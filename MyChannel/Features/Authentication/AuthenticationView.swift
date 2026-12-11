@@ -415,6 +415,7 @@ struct SignInView: View {
                             }
                         }
                         .signInWithAppleButtonStyle(.black)
+                        .accessibilityLabel("Sign in with Apple")
                         .frame(height: 50)
                         .cornerRadius(AppTheme.CornerRadius.lg)
 

@@ -62,8 +62,18 @@ final class RightsClearanceV2Service: ObservableObject {
             .whereField("creatorUid", isEqualTo: creatorUid)
             .order(by: "createdAt", descending: true)
             .getDocuments()
-        clearances = snap.documents.compactMap { doc in
-            try? doc.data(as: ClearanceRequest.self)
+        clearances = snap.documents.map { doc in
+            let d = doc.data()
+            return ClearanceRequest(
+                id: doc.documentID,
+                videoId: d["videoId"] as? String ?? "",
+                creatorUid: d["creatorUid"] as? String ?? creatorUid,
+                territories: d["territories"] as? [String] ?? [],
+                riskLevel: ClearanceRiskLevel(rawValue: d["riskLevel"] as? String ?? "") ?? .low,
+                status: ClearanceStatus(rawValue: d["status"] as? String ?? "") ?? .pending,
+                issues: [],
+                createdAt: (d["createdAt"] as? Timestamp)?.dateValue() ?? Date()
+            )
         }
         #endif
     }
@@ -92,6 +102,40 @@ final class RightsClearanceV2Service: ObservableObject {
             },
             createdAt: Date()
         )
+    }
+
+    func syncPendingWithClaims() async {
+        guard AppConfig.Features.enableRightsClearanceV2 else { return }
+        #if canImport(FirebaseFirestore)
+        let db = Firestore.firestore()
+        for request in clearances where request.status == .pending {
+            let snap = try? await db.collection("videos").document(request.videoId)
+                .collection("copyrightClaims").getDocuments()
+            let count = snap?.documents.count ?? 0
+            guard count > 0 else { continue }
+            try? await db.collection("rights_clearances").document(request.id).updateData([
+                "status": ClearanceStatus.needsReview.rawValue,
+                "riskLevel": ClearanceRiskLevel.high.rawValue,
+                "claimCount": count
+            ])
+        }
+        #endif
+    }
+
+    func recordRequest(videoId: String, creatorUid: String, territories: [String]) async throws {
+        guard AppConfig.Features.enableRightsClearanceV2 else { return }
+        #if canImport(FirebaseFirestore)
+        try await Firestore.firestore()
+            .collection("rights_clearances").document()
+            .setData([
+                "videoId": videoId,
+                "creatorUid": creatorUid,
+                "territories": territories,
+                "riskLevel": ClearanceRiskLevel.low.rawValue,
+                "status": ClearanceStatus.pending.rawValue,
+                "createdAt": FieldValue.serverTimestamp()
+            ])
+        #endif
     }
 
     func submitClearanceRequest(videoId: String, creatorUid: String, territories: [String]) async throws {

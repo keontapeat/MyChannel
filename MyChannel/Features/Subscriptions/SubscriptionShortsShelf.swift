@@ -3,8 +3,7 @@
 //  MyChannel
 //
 //  YouTube-parity Shorts shelf for the subscriptions feed.
-//  Horizontal scroll of compact 9:16 portrait cards, with the red "S"
-//  Shorts header + ">" see-all chevron.
+//  Horizontal scroll of compact 9:16 portrait cards, MC Flicks header + see-all chevron.
 //
 
 import SwiftUI
@@ -49,14 +48,12 @@ struct SubscriptionShortsShelf: View {
             onSeeAll?()
         } label: {
             HStack(spacing: 6) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(Color.red)
-                        .frame(width: 26, height: 26)
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundColor(.white)
-                }
+                Image("Mychannel Png")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 26, height: 26)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .accessibilityHidden(true)
 
                 Text("Flicks")
                     .font(.system(size: 18, weight: .bold))
@@ -71,6 +68,7 @@ struct SubscriptionShortsShelf: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Flicks from your subscriptions")
         .padding(.horizontal, 16)
     }
 

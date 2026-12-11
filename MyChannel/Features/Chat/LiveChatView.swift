@@ -46,23 +46,11 @@ struct LiveChatView: View {
                 SuperStickerView(streamId: streamId, chatService: chatService)
             }
         }
-        .sheet(isPresented: $showingSuperChatSheet) {
-            // 🔥 FIX 3.1.1: Gate Super Chat behind feature flag
-            if AppConfig.Features.enableTipping {
-                SuperChatView(streamId: streamId, chatService: chatService)
-            } else {
-                VStack(spacing: 16) {
-                    Image(systemName: "dollarsign.circle")
-                        .font(.system(size: 48))
-                        .foregroundColor(.secondary)
-                    Text("Super Chat Coming Soon")
-                        .font(.title3.bold())
-                    Text("This feature will be available in a future update.")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                }
-                .padding()
-            }
+        .sheet(isPresented: Binding(
+            get: { AppConfig.Features.enableTipping && showingSuperChatSheet },
+            set: { showingSuperChatSheet = $0 }
+        )) {
+            SuperChatView(streamId: streamId, chatService: chatService)
         }
         .sheet(item: $selectedMessage) { message in
             MessageOptionsView(message: message, chatService: chatService)

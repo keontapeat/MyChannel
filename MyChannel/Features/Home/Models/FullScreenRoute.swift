@@ -8,6 +8,7 @@ enum FullScreenRoute: Identifiable {
     case stories(AssetStory)
     case allMovies
     case allLiveTV
+    case allLiveStreams
     case trending
     case artistDetail(name: String, avatar: String, videos: [Video], totalViews: Int)
     case artistMusicProfile(CatalogArtist)
@@ -25,6 +26,7 @@ enum FullScreenRoute: Identifiable {
         case .stories(let s): return "stories-\(s.id)"
         case .allMovies: return "allMovies"
         case .allLiveTV: return "allLiveTV"
+        case .allLiveStreams: return "allLiveStreams"
         case .trending: return "trending"
         case .artistDetail(let name, _, _, _): return "artist-\(name)"
         case .artistMusicProfile(let a): return "artistMusic-\(a.id)"

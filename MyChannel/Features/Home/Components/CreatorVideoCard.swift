@@ -44,6 +44,7 @@ struct CreatorVideoCard: View {
                     )
                     .frame(width: 200, height: 112)
                     .cornerRadius(12)
+                    .youtubeDownloadBadge(videoId: video.id)
                     
                     // Duration badge
                     Text(video.formattedDuration)
@@ -108,6 +109,7 @@ struct CreatorVideoCard: View {
             isPressed = pressing
         }) { }
         .accessibilityLabel("Video: \(video.title) by \(video.creator.displayName)")
+        .youtubeDownloadMenu(for: video)
     }
     
     private func formatViewCount(_ count: Int) -> String {

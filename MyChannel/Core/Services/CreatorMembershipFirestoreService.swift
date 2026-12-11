@@ -33,6 +33,31 @@ final class CreatorMembershipFirestoreService: ObservableObject {
         #if canImport(FirebaseFirestore)
         guard !creatorId.isEmpty else { return [] }
         isLoading = true; defer { isLoading = false }
+        let channelSnap = try await db.collection("channels")
+            .document(creatorId)
+            .collection("membershipTiers")
+            .getDocuments()
+        if !channelSnap.documents.isEmpty {
+            return channelSnap.documents.compactMap { doc -> MembershipTier? in
+                let d = doc.data()
+                guard let name = d["name"] as? String else { return nil }
+                let cents = d["priceCents"] as? Int
+                let price = cents.map { Double($0) / 100.0 }
+                    ?? (d["price"] as? Double)
+                    ?? (d["price"] as? Int).map(Double.init)
+                    ?? 0
+                return MembershipTier(
+                    id: doc.documentID,
+                    name: name,
+                    description: d["description"] as? String ?? "",
+                    price: price,
+                    currency: d["currency"] as? String ?? "USD",
+                    benefits: (d["perks"] as? [String]) ?? (d["benefits"] as? [String]) ?? [],
+                    badgeColor: d["badgeColor"] as? String ?? "blue",
+                    isActive: d["isActive"] as? Bool ?? true
+                )
+            }.sorted { $0.price < $1.price }
+        }
         let snap = try await db.collection("membership_tiers")
             .whereField("creatorId", isEqualTo: creatorId)
             .order(by: "price", descending: false)
@@ -100,6 +125,18 @@ final class CreatorMembershipFirestoreService: ObservableObject {
         ]
         let ref = db.collection("membership_tiers").document(tier.id)
         try await ref.setData(data, merge: true)
+        let cents = Int((tier.price * 100).rounded())
+        try await db.collection("channels").document(creatorId)
+            .collection("membershipTiers").document(tier.id)
+            .setData([
+                "name": tier.name,
+                "description": tier.description,
+                "priceCents": cents,
+                "perks": tier.benefits,
+                "currency": tier.currency,
+                "isActive": tier.isActive,
+                "updatedAt": FieldValue.serverTimestamp()
+            ], merge: true)
         return tier.id
         #else
         return tier.id
@@ -108,7 +145,13 @@ final class CreatorMembershipFirestoreService: ObservableObject {
 
     func deleteTier(_ tierId: String) async throws {
         #if canImport(FirebaseFirestore)
+        let existing = try? await db.collection("membership_tiers").document(tierId).getDocument()
+        let creatorId = existing?.data()?["creatorId"] as? String
         try await db.collection("membership_tiers").document(tierId).delete()
+        if let creatorId, !creatorId.isEmpty {
+            try? await db.collection("channels").document(creatorId)
+                .collection("membershipTiers").document(tierId).delete()
+        }
         #endif
     }
 }

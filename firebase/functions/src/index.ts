@@ -4,8 +4,8 @@
  *
  * Functions in this file:
  *   HTTPS/Callable:  securityGuard, securityWebhook, adminScanUser, agentProxy
- *   Scheduled:       deleteExpiredStories, cleanupOrphanedMedia, aggregateChannelStats
- *   Firestore:       notifyFollowersOnStoryCreated,
+ *   Scheduled:       deleteExpiredStories, cleanupOrphanedMedia, cleanupExpiredStorySeen, aggregateChannelStats
+ *   Firestore:       notifyFollowersOnStoryCreated, onStoryDeleted,
  *                    onVideoUploaded (notify subscribers),
  *                    onVideoCommented (notify creator),
  *                    onVideoRemoved (cleanup storage),
@@ -230,6 +230,27 @@ export const deleteExpiredStories = onSchedule(
     await batch.commit();
     console.log(`[deleteExpiredStories] deleted ${expired.size}`);
   }
+);
+
+export const cleanupExpiredStorySeen = onSchedule(
+  {schedule: 'every 6 hours', region: 'us-east1'},
+  async () => {
+    const db = admin.firestore();
+    const cutoff = admin.firestore.Timestamp.fromDate(
+      new Date(Date.now() - 48 * 60 * 60 * 1000),
+    );
+    const stale = await db.collection('story_seen')
+      .where('seenAt', '<', cutoff)
+      .limit(500)
+      .get();
+    if (stale.empty) return;
+    const batch = db.batch();
+    for (const doc of stale.docs) {
+      batch.delete(doc.ref);
+    }
+    await batch.commit();
+    console.log(`[cleanupExpiredStorySeen] deleted ${stale.size}`);
+  },
 );
 
 export const cleanupOrphanedMedia = onSchedule(
@@ -581,6 +602,47 @@ export const notifyFollowersOnStoryCreated = onDocumentCreated(
   },
 );
 
+/** Safety-net cleanup when a story doc is removed (client delete or scheduled expiry). */
+export const onStoryDeleted = onDocumentDeleted(
+  {document: 'stories/{storyId}', region: 'us-east1'},
+  async event => {
+    const storyId = String(event.params.storyId ?? '');
+    if (!storyId) return;
+    const db = admin.firestore();
+    const data = event.data?.data() as Record<string, unknown> | undefined;
+    const viewsRef = db.collection('story_views').doc(storyId);
+    await deleteFirestoreCollectionRecursive(viewsRef.collection('viewers'));
+    await viewsRef.delete().catch(() => undefined);
+
+    const mediaURL = String(data?.mediaURL ?? '');
+    if (mediaURL.includes('firebase')) {
+      try {
+        const match = new URL(mediaURL).pathname.match(/\/o\/(.+?)(\?|$)/);
+        if (match) {
+          await admin.storage().bucket().file(decodeURIComponent(match[1])).delete().catch(() => undefined);
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+    console.log(`[onStoryDeleted] cleaned up story ${storyId}`);
+  },
+);
+
+async function deleteFirestoreCollectionRecursive(
+  coll: FirebaseFirestore.CollectionReference,
+  batchSize = 200,
+): Promise<void> {
+  const snap = await coll.limit(batchSize).get();
+  if (snap.empty) return;
+  const batch = coll.firestore.batch();
+  for (const doc of snap.docs) {
+    batch.delete(doc.ref);
+  }
+  await batch.commit();
+  await deleteFirestoreCollectionRecursive(coll, batchSize);
+}
+
 // Initial video documents are private/unprocessed reservations. Subscriber
 // distribution starts only on the trusted transition to ready.
 export const onVideoUploaded = onDocumentCreated(
@@ -599,8 +661,11 @@ export const onVideoBecameReady = onDocumentUpdated(
     const creatorId = String(after.creatorId ?? after.userId ?? before.creatorId ?? before.userId ?? '');
     if (!creatorId || !contentId) return;
 
-    const becamePublicAndReady = before.processingStatus !== 'ready' &&
+    const becameReadyWhilePublic = before.processingStatus !== 'ready' &&
       after.processingStatus === 'ready' && isPublicVideo(after);
+    const becamePublicWhileReady = after.processingStatus === 'ready' &&
+      !isPublicVideo(before) && isPublicVideo(after);
+    const becamePublicAndReady = becameReadyWhilePublic || becamePublicWhileReady;
     const becameUnavailable = before.processingStatus === 'ready' &&
       isPublicVideo(before) && !isPublicVideo(after);
     if (!becamePublicAndReady && !becameUnavailable) return;
@@ -619,6 +684,7 @@ export const onVideoBecameReady = onDocumentUpdated(
       duration: Number(after.duration ?? 0),
       publishedAt: after.publishedAt ?? after.createdAt ?? admin.firestore.Timestamp.now(),
       deepLink: `mychannel://video/${contentId}`,
+      notifySubscribers: after.notifySubscribers !== false,
     });
   },
 );
@@ -680,7 +746,8 @@ export const processNotificationFanoutPage = onDocumentCreated(
           if (subscriber.id === creatorId) continue;
 
           const suppressionReason = notificationEligibility.get(subscriber.id) ?? 'allowed';
-          if (type !== 'video_remove' && suppressionReason === 'allowed') {
+          const creatorWantsNotifications = data.payload?.notifySubscribers !== false;
+          if (type !== 'video_remove' && suppressionReason === 'allowed' && creatorWantsNotifications) {
             const notificationId = engagementStateId(type, contentId, subscriber.id);
             const message = String(data.payload?.message ?? '').slice(0, 500);
             const thumbnailURL = String(data.payload?.thumbnailURL ?? '').slice(0, 2048);
@@ -704,7 +771,7 @@ export const processNotificationFanoutPage = onDocumentCreated(
               createdAt: admin.firestore.FieldValue.serverTimestamp(),
             }, {merge: false});
             notificationCount += 1;
-          } else if (type !== 'video_remove') {
+          } else if (type !== 'video_remove' && suppressionReason !== 'allowed') {
             preferenceSuppressed += 1;
             if (suppressionReason === 'channel_disabled') channelDisabled += 1;
             if (suppressionReason === 'personalization_unavailable') personalizationUnavailable += 1;
@@ -1153,6 +1220,14 @@ export const onStoryReplyCreated = onDocumentCreated(
     const db = admin.firestore();
     const replyId = String(event.params.replyId ?? '');
     const stateRef = db.collection('_storyReplyState').doc(replyId);
+    type StoryReplyMirror = {
+      senderId: string;
+      creatorId: string;
+      storyId: string;
+      text: string;
+      storyMediaURL: string;
+    };
+    const mirrorHolder: {payload: StoryReplyMirror | null} = {payload: null};
 
     await db.runTransaction(async transaction => {
       const replyRef = createdReply.ref;
@@ -1211,16 +1286,18 @@ export const onStoryReplyCreated = onDocumentCreated(
       if (creatorId !== senderId) {
         const notificationId = engagementStateId('storyReply', replyId, creatorId);
         const deepLink = `mychannel://story/${storyId}`;
+        const preview = text.length > 120 ? `${text.slice(0, 117)}…` : text;
         transaction.set(db.collection('notifications').doc(notificationId), {
           userId: creatorId,
           type: 'storyReply',
-          title: 'New story reply',
-          message: 'Someone replied to your story',
-          body: 'Someone replied to your story',
+          title: 'Replied to your story',
+          message: preview,
+          body: preview,
           storyId,
           senderId,
           deepLink,
           link: deepLink,
+          threadId: [senderId, creatorId].sort().join('_'),
           read: false,
           isRead: false,
           groupedCount: 1,
@@ -1228,6 +1305,13 @@ export const onStoryReplyCreated = onDocumentCreated(
         }, {merge: false});
       }
 
+      mirrorHolder.payload = {
+        senderId,
+        creatorId,
+        storyId,
+        text,
+        storyMediaURL: String(story.mediaURL ?? ''),
+      };
       transaction.create(stateRef, {
         replyId,
         storyId,
@@ -1237,8 +1321,59 @@ export const onStoryReplyCreated = onDocumentCreated(
         processedAt,
       });
     });
+
+    const mirrorPayload = mirrorHolder.payload;
+    if (mirrorPayload && mirrorPayload.senderId !== mirrorPayload.creatorId) {
+      await mirrorStoryReplyToDM({db, ...mirrorPayload});
+    }
   },
 );
+
+async function mirrorStoryReplyToDM(input: {
+  db: FirebaseFirestore.Firestore;
+  senderId: string;
+  creatorId: string;
+  storyId: string;
+  text: string;
+  storyMediaURL: string;
+}): Promise<void> {
+  const {db, senderId, creatorId, storyId, text, storyMediaURL} = input;
+  const threadId = [senderId, creatorId].sort().join('_');
+  const threadRef = db.collection('dm_threads').doc(threadId);
+  const msgRef = threadRef.collection('messages').doc();
+  const snap = await threadRef.get();
+  const batch = db.batch();
+  if (!snap.exists) {
+    batch.set(threadRef, {
+      id: threadId,
+      participants: [senderId, creatorId],
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      lastMessage: text.slice(0, 100),
+      lastMessageAt: admin.firestore.FieldValue.serverTimestamp(),
+      unreadCount: {[creatorId]: 1, [senderId]: 0},
+    });
+  } else {
+    batch.set(threadRef, {
+      lastMessage: text.slice(0, 100),
+      lastMessageAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      [`unreadCount.${creatorId}`]: admin.firestore.FieldValue.increment(1),
+    }, {merge: true});
+  }
+  batch.set(msgRef, {
+    id: msgRef.id,
+    senderId,
+    recipientId: creatorId,
+    text,
+    read: false,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    storyId,
+    messageType: 'story_reply',
+    storyMediaURL: storyMediaURL || null,
+  });
+  await batch.commit().catch(() => undefined);
+}
 
 export const onVideoCommented = onDocumentCreated({document: 'videos/{videoId}/comments/{commentId}', region: 'us-east1'}, async (event) => {
   const snap = event.data;
@@ -1553,7 +1688,10 @@ async function syncFlickLike(
       transaction.get(markerRef),
       transaction.get(stateRef),
     ]);
-    if (!flickSnap.exists) return;
+    const videoRef = db.collection('videos').doc(flickId);
+    const videoSnap = await transaction.get(videoRef);
+    const targetRef = flickSnap.exists ? flickRef : videoSnap.exists ? videoRef : null;
+    if (!targetRef) return;
 
     const desired = markerSnap.exists;
     const current = stateSnap.exists
@@ -1561,13 +1699,14 @@ async function syncFlickLike(
       : !eventLiked;
     if (current === desired) return;
 
-    const currentCount = Math.max(0, Number(flickSnap.get('likeCount') ?? 0));
+    const countSnap = flickSnap.exists ? flickSnap : videoSnap;
+    const currentCount = Math.max(0, Number(countSnap.get('likeCount') ?? 0));
     transaction.set(stateRef, {
       userId,
       liked: desired,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     }, {merge: true});
-    transaction.update(flickRef, {
+    transaction.update(targetRef, {
       likeCount: Math.max(0, currentCount + (desired ? 1 : -1)),
       lastEngagementAt: admin.firestore.FieldValue.serverTimestamp(),
     });
@@ -1735,25 +1874,30 @@ async function syncFlickCommentCount(
   const stateRef = flickRef.collection('_engagementState')
     .doc(`comment_${engagementStateId(commentId)}`);
 
+  const videoRef = db.collection('videos').doc(flickId);
+
   await db.runTransaction(async transaction => {
-    const [flickSnap, stateSnap] = await Promise.all([
+    const [flickSnap, videoSnap, stateSnap] = await Promise.all([
       transaction.get(flickRef),
+      transaction.get(videoRef),
       transaction.get(stateRef),
     ]);
-    if (!flickSnap.exists) return;
+    const targetRef = flickSnap.exists ? flickRef : videoSnap.exists ? videoRef : null;
+    if (!targetRef) return;
 
     const current = stateSnap.exists
       ? stateSnap.get('counted') === true
       : !existsNow;
     if (current === existsNow) return;
 
-    const count = Math.max(0, Number(flickSnap.get('commentCount') ?? 0));
+    const countSnap = flickSnap.exists ? flickSnap : videoSnap;
+    const count = Math.max(0, Number(countSnap.get('commentCount') ?? 0));
     transaction.set(stateRef, {
       commentId,
       counted: existsNow,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
-    transaction.update(flickRef, {
+    transaction.update(targetRef, {
       commentCount: Math.max(0, count + (existsNow ? 1 : -1)),
       lastEngagementAt: admin.firestore.FieldValue.serverTimestamp(),
     });

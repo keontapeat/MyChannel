@@ -38,6 +38,12 @@ export default function PrivacyPage() {
               data is stored directly on our servers.
             </p>
           </section>
+          <section>
+            <h2 className="text-lg font-bold text-[rgb(var(--color-text-primary))] mb-2">Contact</h2>
+            <p>
+              Privacy requests: support@mychannel.live. Developer: Keonta Peat, MyChannel.
+            </p>
+          </section>
         </div>
       </div>
     </MainLayout>

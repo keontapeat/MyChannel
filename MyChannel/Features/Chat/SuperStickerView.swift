@@ -17,6 +17,8 @@ struct SuperSticker: Identifiable {
     let name: String
     let productId: String
     let color: Color
+    /// Shown only when the App Store product cannot be loaded. A verified purchase uses the store price.
+    var listPrice: Double = 0.99
 }
 
 extension SuperSticker {
@@ -140,7 +142,7 @@ struct SuperStickerView<Service: LiveChatServiceProtocol & ObservableObject>: Vi
             let products = try await Product.products(for: [sticker.productId])
             guard let product = products.first else {
 #if DEBUG
-                await sendStickerMessage(sticker)
+                await sendStickerMessage(sticker, grossCents: MoneyMath.cents(fromDollars: sticker.listPrice))
                 isPurchasing = false
                 showSuccess = true
 #else
@@ -153,7 +155,8 @@ struct SuperStickerView<Service: LiveChatServiceProtocol & ObservableObject>: Vi
             switch result {
             case .success(let verification):
                 if case .verified(let tx) = verification {
-                    await sendStickerMessage(sticker)
+                    let grossCents = MoneyMath.cents(fromDollars: NSDecimalNumber(decimal: product.price).doubleValue)
+                    await sendStickerMessage(sticker, grossCents: grossCents)
                     await tx.finish()
                     isPurchasing = false
                     showSuccess = true
@@ -169,7 +172,7 @@ struct SuperStickerView<Service: LiveChatServiceProtocol & ObservableObject>: Vi
             }
         } catch {
 #if DEBUG
-            await sendStickerMessage(sticker)
+            await sendStickerMessage(sticker, grossCents: MoneyMath.cents(fromDollars: sticker.listPrice))
             isPurchasing = false
             showSuccess = true
 #else
@@ -179,16 +182,24 @@ struct SuperStickerView<Service: LiveChatServiceProtocol & ObservableObject>: Vi
         }
     }
 
-    private func sendStickerMessage(_ sticker: SuperSticker) async {
+    private func sendStickerMessage(_ sticker: SuperSticker, grossCents: Int) async {
+        let stickerPrice = MoneyMath.dollars(fromCents: grossCents)
         let msg = LiveChatMessage(
             streamId: streamId,
             userId: AppState.shared.currentUser?.id ?? "",
             username: AppState.shared.currentUser?.displayName ?? "Viewer",
             content: "\(sticker.emoji) Super Sticker: \(sticker.name)",
             messageType: .superChat,
-            superChatAmount: 0.99
+            superChatAmount: stickerPrice
         )
         try? await chatService.sendMessage(msg)
+        await CreatorSuperChatFirestoreService.shared.recordPurchase(
+            creatorId: streamId,
+            senderName: AppState.shared.currentUser?.displayName ?? "Viewer",
+            grossCents: grossCents,
+            message: sticker.name,
+            source: .superSticker
+        )
     }
 }
 

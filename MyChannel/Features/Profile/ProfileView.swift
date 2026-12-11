@@ -79,11 +79,19 @@ struct ProfileView: View {
 
     // Premium & Downloads Navigation
     @State private var showingDownloads = false
+    @ObservedObject private var offlineDownloads = OfflineDownloadService.shared
     @State private var showingPremiumBenefits = false
     @State private var showingMyChannelPlus = false
     
     // Reserve enough space so scrollable content never hides behind the floating MainTabView
     private let tabBarOverlaySafeAreaPadding: CGFloat = 180
+
+    private var downloadsRowSubtitle: String {
+        let count = offlineDownloads.completedDownloads.count
+        if count == 0 { return "Watch videos offline" }
+        if count == 1 { return "1 video • Watch offline" }
+        return "\(count) videos • Watch offline"
+    }
 
     private var currentUser: User {
         if let authUser = authManager.currentUser {
@@ -421,12 +429,25 @@ struct ProfileView: View {
                                         .font(AppTheme.Typography.headline)
                                         .foregroundColor(AppTheme.Colors.textPrimary)
                                     
-                                    Text("Watch videos offline")
+                                    Text(downloadsRowSubtitle)
                                         .font(AppTheme.Typography.footnote)
                                         .foregroundColor(AppTheme.Colors.textSecondary)
                                 }
                                 
                                 Spacer()
+
+                                HStack(spacing: -10) {
+                                    ForEach(Array(offlineDownloads.completedDownloads.prefix(3).enumerated()), id: \.offset) { _, item in
+                                        AppAsyncImage(url: URL(string: item.thumbnailURL)) { image in
+                                            image.resizable().scaledToFill()
+                                                .thumbnailCrop(width: 36, height: 36, cornerRadius: 18)
+                                        } placeholder: {
+                                            Circle().fill(AppTheme.Colors.surface)
+                                                .frame(width: 36, height: 36)
+                                        }
+                                        .overlay(Circle().stroke(AppTheme.Colors.background, lineWidth: 2))
+                                    }
+                                }
                                 
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 14, weight: .semibold))
@@ -499,7 +520,11 @@ struct ProfileView: View {
                     }
                     .padding(.horizontal, 16)
                     
-                    // 🔥 YOUTUBE PARITY: Professional Features Section
+                    // Extra surfaces stay hidden until they complete a real action.
+                    if AppConfig.Features.enableCreatorMonetization
+                        || AppConfig.Features.enableLiveCommerce
+                        || currentUser.email.lowercased() == "keontapeat@mychannel.live"
+                        || currentUser.email.lowercased() == "keontapeat@gmail.com" {
                     VStack(spacing: 0) {
                         // Header
                         HStack {
@@ -515,14 +540,6 @@ struct ProfileView: View {
                         // Feature Cards (YouTube-style: clean, minimal, no emojis, neutral colors)
                         // ⚡ PERF: LazyVStack defers init of off-screen NavigationLink destinations
                         LazyVStack(spacing: 12) {
-                            // 1. MyChannel University
-                            YouTubeStyleFeatureCard(
-                                icon: "graduationcap.fill",
-                                title: "MyChannel University",
-                                subtitle: "Learn & earn certificates",
-                                destination: UniversityHomeView()
-                            )
-                            
                             // 2 & 3. Gaming/Esports + Championship Hub — real-money
                             // VS Match surfaces (wagers, "Win Money", escrow). 🔒 LAUNCH
                             // GATE: hidden until wagering is licensed/enrolled. See
@@ -545,6 +562,7 @@ struct ProfileView: View {
                                 )
                             }
                             
+                            if AppConfig.Features.enableLiveCommerce {
                             // 5. Live Shopping
                             YouTubeStyleFeatureCard(
                                 icon: "bag.fill",
@@ -552,14 +570,7 @@ struct ProfileView: View {
                                 subtitle: "Shop from creators",
                                 destination: LiveShoppingView()
                             )
-                            
-                            // 6. Streamer Awards
-                            YouTubeStyleFeatureCard(
-                                icon: "trophy.fill",
-                                title: "Streamer Awards",
-                                subtitle: "Compete to be the best • Rankings & Achievements",
-                                destination: LiveStreamerAwardsView()
-                            )
+                            }
                             
                             // 7. AGI Agent Dashboard (Admin Only)
                             if currentUser.email.lowercased() == "keontapeat@mychannel.live" || currentUser.email.lowercased() == "keontapeat@gmail.com" {
@@ -594,6 +605,7 @@ struct ProfileView: View {
                         .padding(.bottom, 24)
                     }
                     .padding(.bottom, 120)
+                    }
                     
                     // History Section - ALWAYS SHOW
                     ProfileHistorySection(
@@ -643,6 +655,9 @@ struct ProfileView: View {
             NavigationStack {
                 DownloadsView()
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openDownloadsLibrary)) { _ in
+            showingDownloads = true
         }
         .fullScreenCover(isPresented: $showingPremiumBenefits) {
             NavigationStack {
@@ -885,10 +900,10 @@ struct ProfileView: View {
         )
         guard !Task.isCancelled else { return }
 
-        var videosWithIntro = result.videos
+        var videosWithIntro = result.videos.map { $0.preservingOwnerIntroThumbnail() }
         if (isViewingOwnProfile && isOwnerAccount) || isOwnerProfile, let intro = ownerIntroVideo() {
             videosWithIntro.removeAll { $0.id == intro.id }
-            videosWithIntro.insert(intro, at: 0)
+            videosWithIntro.insert(intro.preservingOwnerIntroThumbnail(), at: 0)
             PinnedVideosStore.shared.pin(intro.id, for: user.id)
             GlobalVideoPlayerManager.shared.preloadVideo(url: intro.videoURL)
         }
@@ -995,17 +1010,18 @@ struct ProfileView: View {
             if !cachedVideos.isEmpty { userVideos = cachedVideos }
             isLoadingVideos = true
             
-            // Always fetch complete Firestore profile — don't use basic auth object
+            // Show the saved profile immediately. A refetch that still has the
+            // previous display name must not put the old name back.
+            user = newUser
             do {
                 if let firestoreUser = try await UserFirestoreService.shared.fetchUser(id: newUser.id) {
                     guard !Task.isCancelled else { return }
-                    user = firestoreUser
-                } else {
-                    user = newUser
+                    if firestoreUser.displayName == newUser.displayName {
+                        user = firestoreUser
+                    }
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                user = newUser
             }
             guard !Task.isCancelled else { return }
             
@@ -1259,7 +1275,7 @@ struct ProfileView: View {
             var successes = 0
             for video in videosToDownload {
                 do {
-                    try await OfflineDownloadService.shared.downloadVideo(video)
+                    try await OfflineDownloadService.shared.downloadVideoResolvingURL(video)
                     successes += 1
                 } catch {
                     print("📥 [ProfileView] Failed to queue download for \(video.id): \(error)")

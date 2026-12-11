@@ -769,7 +769,8 @@ struct EnhancedStory: Identifiable, Codable {
             authorImageName: creatorAvatarURL,
             creatorId: creatorId,
             originalStoryId: id,
-            isCloseFriends: !isPublic
+            isCloseFriends: !isPublic,
+            createdAt: createdAt
         )
     }
 }

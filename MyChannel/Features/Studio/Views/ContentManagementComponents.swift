@@ -34,6 +34,7 @@ struct NuclearVideoManagementRow: View {
     let onEdit: () -> Void
     let onDelete: () -> Void
     let onViewAnalytics: () -> Void
+    let onDuplicate: () -> Void
     
     var body: some View {
         HStack(spacing: 12) {
@@ -116,14 +117,18 @@ struct NuclearVideoManagementRow: View {
                 Button(action: onViewAnalytics) {
                     Label("View Analytics", systemImage: "chart.bar")
                 }
-                Button(action: {}) {
-                    Label("Duplicate", systemImage: "doc.on.doc")
+                Button(action: onDuplicate) {
+                    Label("Duplicate as private", systemImage: "doc.on.doc")
                 }
-                Button(action: {}) {
-                    Label("Download", systemImage: "arrow.down.circle")
+                if let fileURL = URL(string: video.videoURL), fileURL.scheme == "https" || fileURL.scheme == "http" {
+                    ShareLink(item: fileURL) {
+                        Label("Download", systemImage: "arrow.down.circle")
+                    }
                 }
-                Button(action: {}) {
-                    Label("Share", systemImage: "square.and.arrow.up")
+                if let shareURL = URL(string: "https://mychannel.app/watch/\(video.id)") {
+                    ShareLink(item: shareURL) {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                    }
                 }
                 Divider()
                 Button(role: .destructive, action: onDelete) {
@@ -186,6 +191,7 @@ struct NuclearVideoGridCard: View {
     let onEdit: () -> Void
     let onDelete: () -> Void
     let onViewAnalytics: () -> Void
+    var onDuplicate: () -> Void = {}
     
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -246,6 +252,11 @@ struct NuclearVideoGridCard: View {
                     Image(systemName: "chart.bar")
                         .font(.system(size: 12))
                 }
+                Button(action: onDuplicate) {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 12))
+                }
+                .accessibilityLabel("Duplicate as private")
                 Spacer()
                 Button(action: onDelete) {
                     Image(systemName: "trash")

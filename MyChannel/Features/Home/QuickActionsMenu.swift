@@ -23,8 +23,10 @@ struct QuickActionsMenu: View {
                     Label("Save Videos to Watch Later", systemImage: "bookmark.fill")
                 }
                 
-                Button(action: downloadForOffline) {
-                    Label("Download for Offline", systemImage: "arrow.down.circle.fill")
+                Button(action: {
+                    NotificationCenter.default.post(name: .openDownloadsLibrary, object: nil)
+                }) {
+                    Label("Downloads", systemImage: "arrow.down.circle.fill")
                 }
                 
                 Button(action: shareApp) {

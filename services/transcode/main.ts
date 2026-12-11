@@ -742,6 +742,29 @@ function transcodeVideo(
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const outputPath = path.join(outputDir, `${quality}.mp4`);
+
+    // Adaptive encoding settings by resolution tier:
+    // ≤480p  → veryfast preset, CRF 28  (fast + cheap, acceptable quality for small screens)
+    // 720p   → fast preset,     CRF 25  (balanced)
+    // 1080p  → medium preset,   CRF 22  (quality master)
+    // 1440p+ → slow preset,     CRF 20  (archival quality)
+    const height = preset.height;
+    let ffmpegPreset: string;
+    let crf: number;
+    if (height <= 480) {
+      ffmpegPreset = 'veryfast';
+      crf = 28;
+    } else if (height <= 720) {
+      ffmpegPreset = 'fast';
+      crf = 25;
+    } else if (height <= 1080) {
+      ffmpegPreset = 'medium';
+      crf = 22;
+    } else {
+      ffmpegPreset = 'slow';
+      crf = 20;
+    }
+
     ffmpeg(inputPath)
       .videoCodec('libx264')
       .audioCodec('aac')
@@ -752,8 +775,8 @@ function transcodeVideo(
       .videoBitrate(preset.bitrate)
       .audioBitrate(preset.audioBitrate)
       .outputOptions([
-        '-preset medium',
-        '-crf 23',
+        `-preset ${ffmpegPreset}`,
+        `-crf ${crf}`,
         '-movflags +faststart',
         '-pix_fmt yuv420p',
       ])
@@ -761,6 +784,57 @@ function transcodeVideo(
       .on('end', () => resolve(outputPath))
       .on('error', reject)
       .run();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// HLS output — generates a master playlist + rendition segments.
+// Called when GENERATE_HLS=true env var is set. Produces:
+//   {quality}/playlist.m3u8  + {quality}/*.ts segments + master.m3u8
+// ---------------------------------------------------------------------------
+function transcodeVideoHLS(
+  inputPath: string,
+  outputDir: string,
+  quality: string,
+  preset: QualityPreset,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const renditionDir = path.join(outputDir, `hls_${quality}`);
+    const playlistPath = path.join(renditionDir, 'playlist.m3u8');
+
+    const height = preset.height;
+    let ffmpegPreset: string;
+    let crf: number;
+    if (height <= 480) { ffmpegPreset = 'veryfast'; crf = 28; }
+    else if (height <= 720) { ffmpegPreset = 'fast'; crf = 25; }
+    else if (height <= 1080) { ffmpegPreset = 'medium'; crf = 22; }
+    else { ffmpegPreset = 'slow'; crf = 20; }
+
+    // mkdir rendition dir sync-ish via promise chain before ffmpeg starts
+    fs.mkdir(renditionDir, {recursive: true}).then(() => {
+      ffmpeg(inputPath)
+        .videoCodec('libx264')
+        .audioCodec('aac')
+        .videoFilters(
+          `scale=${preset.width}:${preset.height}:force_original_aspect_ratio=decrease,` +
+          `pad=${preset.width}:${preset.height}:(ow-iw)/2:(oh-ih)/2`,
+        )
+        .videoBitrate(preset.bitrate)
+        .audioBitrate(preset.audioBitrate)
+        .outputOptions([
+          `-preset ${ffmpegPreset}`,
+          `-crf ${crf}`,
+          '-pix_fmt yuv420p',
+          '-f hls',
+          '-hls_time 6',           // 6-second segments (Apple recommended)
+          '-hls_list_size 0',      // keep all segments in playlist
+          '-hls_segment_filename', path.join(renditionDir, 'seg%05d.ts'),
+        ])
+        .output(playlistPath)
+        .on('end', () => resolve(playlistPath))
+        .on('error', reject)
+        .run();
+    }).catch(reject);
   });
 }
 

@@ -86,8 +86,8 @@ struct NuclearVideoPlayerView: View {
                 if showScrubber {
                     Image(systemName: "play.fill")
                         .font(.system(size: 64))
-                        .foregroundColor(Color.white.opacity(0.8))
-                        .shadow(radius: 10)
+                        .foregroundColor(Color.white.opacity(0.9))
+                        .shadow(color: .black.opacity(0.55), radius: 8, y: 2)
                         .transition(.scale.combined(with: .opacity))
                     
                     // Horizontal Scrubber
@@ -97,22 +97,18 @@ struct NuclearVideoPlayerView: View {
                             Text(formatTime(currentTime))
                                 .font(.caption2)
                                 .foregroundColor(.white)
+                                .shadow(color: .black.opacity(0.7), radius: 2, y: 1)
                             
                             GeometryReader { sliderGeo in
                                 ZStack(alignment: .leading) {
-                                    // 🐛 FIX: Invisible full-height tap/drag target. Previously the
-                                    // gesture only covered the visible 4pt-tall track, which — combined
-                                    // with the tap catcher above swallowing touches — made the scrubber
-                                    // impossible to grab. This clear rectangle fills the whole
-                                    // GeometryReader height so any touch in the strip starts a scrub.
                                     Rectangle()
                                         .fill(Color.clear)
                                         .contentShape(Rectangle())
                                     
-                                    Rectangle()
-                                        .fill(Color.white.opacity(0.3))
+                                    Capsule()
+                                        .fill(Color.black.opacity(0.45))
                                         .frame(height: 4)
-                                        .cornerRadius(2)
+                                        .overlay(Capsule().stroke(Color.white.opacity(0.85), lineWidth: 1))
                                     
                                     Rectangle()
                                         .fill(Color.red)
@@ -144,6 +140,7 @@ struct NuclearVideoPlayerView: View {
                             Text(formatTime(duration))
                                 .font(.caption2)
                                 .foregroundColor(.white)
+                                .shadow(color: .black.opacity(0.7), radius: 2, y: 1)
                         }
                         .padding(.horizontal, 16)
                         // 🐛 FIX: Raised from 24 -> FlicksLayout.scrubberBottomPadding (40) so the
@@ -191,6 +188,8 @@ struct NuclearVideoPlayerView: View {
                     ProgressView()
                         .tint(.white)
                         .scaleEffect(1.2)
+                        .frame(width: 64, height: 64)
+                        .background(Color.black.opacity(0.45), in: Circle())
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
@@ -311,18 +310,25 @@ struct NuclearVideoPlayerView: View {
 
 struct CommentsModalView: View {
     let video: Video
+    var focusComposerOnAppear: Bool = false
     
     var body: some View {
-        ProfessionalCommentsSheet(video: video)
+        ProfessionalCommentsSheet(video: video, focusComposerOnAppear: focusComposerOnAppear)
     }
 }
 
 
 struct ShareModalView: View {
     let video: Video
-    
+    var engagementStore: FlickEngagementStore = .flicks
+    var onShareRecorded: (() -> Void)?
+
     var body: some View {
-        ProfessionalShareSheet(video: video)
+        ProfessionalShareSheet(
+            video: video,
+            engagementStore: engagementStore,
+            onShareRecorded: onShareRecorded
+        )
     }
 }
 

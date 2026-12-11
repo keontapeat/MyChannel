@@ -176,17 +176,6 @@ struct GamingView: View {
                     .foregroundColor(AppTheme.Colors.textPrimary)
                 
                 Spacer()
-                
-                Button {
-                    showCreateTeam = true
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "plus.circle.fill")
-                        Text("Create Team")
-                    }
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(AppTheme.Colors.primary)
-                }
             }
             
             if viewModel.yourTeams.isEmpty {
@@ -728,10 +717,17 @@ struct TournamentDetailSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 24) {
-                    Text("Full tournament details coming soon")
-                        .foregroundColor(AppTheme.Colors.textSecondary)
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(tournament.game.name)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(AppTheme.Colors.textPrimary)
+                    detailRow("Format", tournament.format)
+                    detailRow("Players", "\(tournament.participants) of \(tournament.maxParticipants)")
+                    detailRow("Prize pool", "$\(tournament.prizePool)")
+                    detailRow("Starts", tournament.startDate.formatted(date: .abbreviated, time: .shortened))
+                    detailRow("Time remaining", tournament.timeRemaining)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(24)
             }
             .background(AppTheme.Colors.background)
@@ -745,6 +741,19 @@ struct TournamentDetailSheet: View {
                 }
             }
         }
+    }
+
+    private func detailRow(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(AppTheme.Colors.textSecondary)
+            Text(value)
+                .font(.system(size: 16))
+                .foregroundColor(AppTheme.Colors.textPrimary)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title): \(value)")
     }
 }
 

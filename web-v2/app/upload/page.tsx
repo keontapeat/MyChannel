@@ -2,10 +2,14 @@
 
 // Video Upload Page
 
-import { useState, useRef } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { Upload, X, Film, Image as ImageIcon, ShieldAlert } from 'lucide-react';
 import { StorageService } from '@/lib/firebase/storage';
-import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
+import {
+  collection, doc, getDocs, increment, onSnapshot, orderBy, query,
+  serverTimestamp, setDoc, updateDoc, writeBatch,
+} from 'firebase/firestore';
+import { onAuthStateChanged } from 'firebase/auth';
 import { db, auth } from '@/lib/firebase/config';
 import { useRouter } from 'next/navigation';
 
@@ -47,23 +51,85 @@ async function checkModeration(
   }
 }
 
+const CATEGORIES: { label: string; value: string }[] = [
+  { label: 'Entertainment', value: 'entertainment' },
+  { label: 'Gaming', value: 'gaming' },
+  { label: 'Music', value: 'music' },
+  { label: 'Sports', value: 'sports' },
+  { label: 'News', value: 'news' },
+  { label: 'Education', value: 'education' },
+  { label: 'Technology', value: 'technology' },
+  { label: 'Cooking', value: 'cooking' },
+  { label: 'Food & Drink', value: 'food' },
+  { label: 'Travel', value: 'travel' },
+  { label: 'Comedy', value: 'comedy' },
+  { label: 'Movies', value: 'movies' },
+  { label: 'TV Shows', value: 'tv_shows' },
+  { label: 'Lifestyle', value: 'lifestyle' },
+  { label: 'Fashion & Style', value: 'fashion' },
+  { label: 'Other', value: 'other' },
+];
+
+function readVideoDuration(file: File): Promise<number> {
+  return new Promise((resolve) => {
+    const video = document.createElement('video');
+    const objectUrl = URL.createObjectURL(file);
+    const finish = (value: number) => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(value);
+    };
+    video.preload = 'metadata';
+    video.onloadedmetadata = () => finish(Number.isFinite(video.duration) ? video.duration : 0);
+    video.onerror = () => finish(0);
+    video.src = objectUrl;
+  });
+}
+
+function localDateTimeValue(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function regionCodes(value: string): string[] {
+  const seen = new Set<string>();
+  return value
+    .split(/[\s,;]+/)
+    .map((code) => code.trim().toUpperCase())
+    .filter((code) => {
+      if (!/^[A-Z]{2}$/.test(code) || seen.has(code)) return false;
+      seen.add(code);
+      return true;
+    });
+}
+
 const UploadPage = () => {
   const router = useRouter();
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [category, setCategory] = useState('gaming');
+  const [category, setCategory] = useState('entertainment');
   const [tags, setTags] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState('');
   const [visibility, setVisibility] = useState<'public' | 'unlisted' | 'private'>('public');
   const [ageRestricted, setAgeRestricted] = useState(false);
   const [madeForKids, setMadeForKids] = useState(false);
   const [commentsEnabled, setCommentsEnabled] = useState(true);
+  const [allowEmbedding, setAllowEmbedding] = useState(true);
+  const [notifySubscribers, setNotifySubscribers] = useState(true);
+  const [language, setLanguage] = useState('en');
+  const [license, setLicense] = useState('standard');
   const [isPremiere, setIsPremiere] = useState(false);
+  const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [scheduledAt, setScheduledAt] = useState('');
-  const [allowedRegions, setAllowedRegions] = useState<string[]>([]);
-  const [blockedRegions, setBlockedRegions] = useState<string[]>([]);
+  const [blockedRegionInput, setBlockedRegionInput] = useState('');
+  const [videoDuration, setVideoDuration] = useState(0);
+  const [publishedVideoId, setPublishedVideoId] = useState<string | null>(null);
+  const [processingStatus, setProcessingStatus] = useState('uploaded');
+  const [playlistChoices, setPlaylistChoices] = useState<{ id: string; title: string }[]>([]);
+  const [selectedPlaylistIds, setSelectedPlaylistIds] = useState<string[]>([]);
+  const [authReady, setAuthReady] = useState(false);
+  const [isSignedIn, setIsSignedIn] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [isUploading, setIsUploading] = useState(false);
   const [isCheckingModeration, setIsCheckingModeration] = useState(false);
@@ -73,22 +139,60 @@ const UploadPage = () => {
   const videoInputRef = useRef<HTMLInputElement>(null);
   const thumbnailInputRef = useRef<HTMLInputElement>(null);
 
-  const categories = [
-    'Gaming', 'Movies', 'TV Shows', 'Music', 'Sports', 'News',
-    'Education', 'Technology', 'Cooking', 'Travel', 'Comedy', 'Other'
-  ];
+  const categories = CATEGORIES;
+
+  useEffect(() => {
+    const uid = auth?.currentUser?.uid;
+    if (!isSignedIn || !uid || !db) return;
+    let cancelled = false;
+    getDocs(query(collection(db, 'users', uid, 'playlists'), orderBy('updatedAt', 'desc')))
+      .then((snap) => {
+        if (cancelled) return;
+        setPlaylistChoices(snap.docs.map((playlist) => ({
+          id: playlist.id,
+          title: String(playlist.data().title ?? 'Untitled playlist'),
+        })));
+      })
+      .catch(() => {
+        if (!cancelled) setPlaylistChoices([]);
+      });
+    return () => { cancelled = true; };
+  }, [isSignedIn]);
+
+  useEffect(() => {
+    if (!publishedVideoId || !db) return;
+    return onSnapshot(doc(db, 'videos', publishedVideoId), (snap) => {
+      setProcessingStatus(String(snap.data()?.processingStatus ?? 'uploaded'));
+    });
+  }, [publishedVideoId]);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setIsSignedIn(!!user);
+      setAuthReady(true);
+    });
+    return unsubscribe;
+  }, []);
+
+  const acceptVideo = async (file: File) => {
+    const validation = StorageService.validateVideo(file);
+    if (!validation.valid) {
+      setError(validation.error || 'Invalid video file');
+      return;
+    }
+    const duration = await readVideoDuration(file);
+    if (duration > 12 * 60 * 60) {
+      setError('Video is too long (max 12 hours).');
+      return;
+    }
+    setVideoDuration(duration);
+    setVideoFile(file);
+    setError('');
+  };
 
   const handleVideoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const validation = StorageService.validateVideo(file);
-      if (!validation.valid) {
-        setError(validation.error || 'Invalid video file');
-        return;
-      }
-      setVideoFile(file);
-      setError('');
-    }
+    if (file) void acceptVideo(file);
   };
 
   const handleThumbnailSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -107,20 +211,13 @@ const UploadPage = () => {
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     const file = e.dataTransfer.files[0];
-    if (file) {
-      const validation = StorageService.validateVideo(file);
-      if (!validation.valid) {
-        setError(validation.error || 'Invalid video file');
-        return;
-      }
-      setVideoFile(file);
-      setError('');
-    }
+    if (file) void acceptVideo(file);
   };
 
   const addTag = () => {
-    if (tagInput && !tags.includes(tagInput)) {
-      setTags([...tags, tagInput]);
+    const next = tagInput.trim();
+    if (next && !tags.includes(next) && tags.length < 15 && next.length <= 30) {
+      setTags([...tags, next]);
       setTagInput('');
     }
   };
@@ -137,8 +234,24 @@ const UploadPage = () => {
       return;
     }
 
-    if (!title) {
+    if (!title.trim()) {
       setError('Please enter a video title');
+      return;
+    }
+    if (title.trim().length > 100) {
+      setError('Titles can be up to 100 characters.');
+      return;
+    }
+    if (isPremiere && !scheduleEnabled) {
+      setError('A premiere needs a publish time.');
+      return;
+    }
+    if (scheduleEnabled && !scheduledAt) {
+      setError('Choose a publish time.');
+      return;
+    }
+    if (scheduleEnabled && new Date(scheduledAt).getTime() <= Date.now()) {
+      setError('Choose a future publish time.');
       return;
     }
 
@@ -199,11 +312,13 @@ const UploadPage = () => {
         thumbnailURL = await StorageService.uploadThumbnail(thumbnailFile, uid, videoId);
       }
 
-      const isScheduled = isPremiere && Boolean(scheduledAt);
+      const blockedRegions = regionCodes(blockedRegionInput);
+      const isScheduled = scheduleEnabled && Boolean(scheduledAt);
       const publicationStatus = isScheduled ? 'scheduled' : visibility;
+      const safeDuration = Number.isFinite(videoDuration) && videoDuration > 0 ? Math.round(videoDuration) : 0;
       const docData: Record<string, unknown> = {
-        title: title.trim(),
-        description: description.trim(),
+        title: title.trim().slice(0, 100),
+        description: description.trim().slice(0, 5000),
         sourcePath,
         creatorId: uid,
         userId: uid,
@@ -216,14 +331,14 @@ const UploadPage = () => {
         commentCount: 0,
         shareCount: 0,
         totalWatchTime: 0,
-        duration: 0,
+        duration: safeDuration,
         createdAt: serverTimestamp(),
         uploadedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
         tags,
         category,
         isLive: false,
-        isShort: false,
+        isShort: safeDuration > 0 && safeDuration <= 60,
         privacyStatus: visibility,
         visibility: publicationStatus,
         isPublic: visibility === 'public' && !isScheduled,
@@ -233,9 +348,13 @@ const UploadPage = () => {
         allowComments: commentsEnabled,
         likesEnabled: true,
         downloadsEnabled: false,
-        isPremiere,
+        isPremiere: isPremiere && isScheduled,
         status: publicationStatus,
         processingStatus: 'uploaded',
+        language,
+        license,
+        allowEmbedding,
+        notifySubscribers,
       };
 
       if (thumbnailURL) {
@@ -260,6 +379,26 @@ const UploadPage = () => {
       });
       await batch.commit();
 
+      if (selectedPlaylistIds.length > 0) {
+        try {
+          await Promise.all(selectedPlaylistIds.map(async (playlistId) => {
+            await setDoc(doc(db, 'users', uid, 'playlists', playlistId, 'videos', videoId), {
+              videoId,
+              title: title.trim().slice(0, 100),
+              thumbnailURL,
+              addedAt: serverTimestamp(),
+            });
+            await updateDoc(doc(db, 'users', uid, 'playlists', playlistId), {
+              videoCount: increment(1),
+              ...(thumbnailURL ? { thumbnailURL } : {}),
+              updatedAt: serverTimestamp(),
+            });
+          }));
+        } catch (playlistError) {
+          console.warn('Playlist attach failed after upload:', playlistError);
+        }
+      }
+
       console.log('✅ Video accepted for processing:', videoId);
 
       // Reset form
@@ -273,15 +412,89 @@ const UploadPage = () => {
       setAgeRestricted(false);
       setMadeForKids(false);
       setIsPremiere(false);
+      setScheduleEnabled(false);
       setScheduledAt('');
-
-      router.push(`/watch/${videoId}`);
+      setVideoDuration(0);
+      setPublishedVideoId(videoId);
     } catch (error) {
       console.error('Upload error:', error);
-      setError('Upload failed. Please try again.');
+      const message = error instanceof Error ? error.message : 'Upload failed. Please try again.';
+      setError(message);
       setIsUploading(false);
     }
   };
+
+  if (!authReady) {
+    return (
+      <div className="max-w-5xl mx-auto p-6">
+        <p className="text-sm text-[rgb(var(--color-text-secondary))]">Checking your account…</p>
+      </div>
+    );
+  }
+
+  if (!isSignedIn) {
+    return (
+      <div className="max-w-5xl mx-auto p-6">
+        <h1 className="text-2xl font-bold text-[rgb(var(--color-text-primary))] mb-3">Upload Video</h1>
+        <p className="text-sm text-[rgb(var(--color-text-secondary))] mb-4">Sign in to upload a video.</p>
+        <button
+          type="button"
+          onClick={() => router.push('/login')}
+          className="px-4 py-2 bg-[rgb(var(--color-primary))] text-white rounded-lg"
+        >
+          Sign in
+        </button>
+      </div>
+    );
+  }
+
+  if (publishedVideoId) {
+    return (
+      <div className="max-w-5xl mx-auto p-6">
+        <h1 className="text-2xl font-bold text-[rgb(var(--color-text-primary))] mb-3">
+          {processingStatus === 'ready' || processingStatus === 'completed'
+            ? 'Your video is ready'
+            : processingStatus === 'transcode_failed' || processingStatus === 'failed'
+              ? 'Processing failed'
+              : 'Video uploaded'}
+        </h1>
+        <p className="text-sm text-[rgb(var(--color-text-secondary))] mb-6">
+          {processingStatus === 'ready' || processingStatus === 'completed'
+            ? 'It is published and ready to watch.'
+            : processingStatus === 'transcode_failed' || processingStatus === 'failed'
+              ? 'The file uploaded, but transcoding failed. Try the upload again.'
+              : 'Your video is processing. This page updates when it is ready.'}
+        </p>
+        <div className="flex flex-wrap gap-3">
+          <button
+            type="button"
+            disabled={processingStatus === 'transcode_failed' || processingStatus === 'failed'}
+            onClick={() => router.push(`/watch/${publishedVideoId}`)}
+            className="px-4 py-2 bg-[rgb(var(--color-primary))] text-white rounded-lg disabled:opacity-40"
+          >
+            View video
+          </button>
+          <button
+            type="button"
+            onClick={() => router.push('/studio/videos')}
+            className="px-4 py-2 bg-[rgb(var(--color-surface))] rounded-lg"
+          >
+            Go to studio
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setProcessingStatus('uploaded');
+              setPublishedVideoId(null);
+            }}
+            className="px-4 py-2 bg-[rgb(var(--color-surface))] rounded-lg"
+          >
+            Upload another
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-5xl mx-auto p-6">
@@ -308,7 +521,7 @@ const UploadPage = () => {
                 Drag and drop video file or click to browse
               </p>
               <p className="text-xs text-[rgb(var(--color-text-secondary))]">
-                MP4, WebM, or OGG (max 2GB)
+                MP4, MOV, or WebM (max 2GB, 12 hours)
               </p>
             </div>
           ) : (
@@ -324,7 +537,10 @@ const UploadPage = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setVideoFile(null)}
+                onClick={() => {
+                  setVideoFile(null);
+                  setVideoDuration(0);
+                }}
                 className="p-1 hover:bg-[rgb(var(--color-surface-hover))] rounded-full"
               >
                 <X size={20} className="text-[rgb(var(--color-text-secondary))]" />
@@ -400,11 +616,13 @@ const UploadPage = () => {
           <input
             type="text"
             value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            onChange={(e) => setTitle(e.target.value.slice(0, 100))}
             placeholder="Enter video title"
+            maxLength={100}
             className="w-full px-4 py-2 bg-[rgb(var(--color-surface))] border border-[rgb(var(--color-border))] rounded-lg text-sm text-[rgb(var(--color-text-primary))] placeholder:text-[rgb(var(--color-text-tertiary))] focus:border-[rgb(var(--color-primary))] outline-none"
             required
           />
+          <p className="mt-1 text-xs text-[rgb(var(--color-text-secondary))]">{title.length}/100</p>
         </div>
 
         {/* Description */}
@@ -414,9 +632,10 @@ const UploadPage = () => {
           </label>
           <textarea
             value={description}
-            onChange={(e) => setDescription(e.target.value)}
+            onChange={(e) => setDescription(e.target.value.slice(0, 5000))}
             placeholder="Tell viewers about your video"
             rows={5}
+            maxLength={5000}
             className="w-full px-4 py-2 bg-[rgb(var(--color-surface))] border border-[rgb(var(--color-border))] rounded-lg text-sm text-[rgb(var(--color-text-primary))] placeholder:text-[rgb(var(--color-text-tertiary))] focus:border-[rgb(var(--color-primary))] outline-none resize-none"
           />
         </div>
@@ -432,8 +651,8 @@ const UploadPage = () => {
             className="w-full px-4 py-2 bg-[rgb(var(--color-surface))] border border-[rgb(var(--color-border))] rounded-lg text-sm text-[rgb(var(--color-text-primary))] focus:border-[rgb(var(--color-primary))] outline-none"
           >
             {categories.map((cat) => (
-              <option key={cat} value={cat.toLowerCase()}>
-                {cat}
+              <option key={cat.value} value={cat.value}>
+                {cat.label}
               </option>
             ))}
           </select>
@@ -554,28 +773,136 @@ const UploadPage = () => {
           <span className="text-sm text-[rgb(var(--color-text-primary))]">Allow comments</span>
         </label>
 
-        {/* Premiere */}
+        <label className="flex items-center gap-3 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={allowEmbedding}
+            onChange={(e) => setAllowEmbedding(e.target.checked)}
+            className="w-4 h-4"
+          />
+          <span className="text-sm text-[rgb(var(--color-text-primary))]">Allow embedding</span>
+        </label>
+
+        <label className="flex items-center gap-3 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={notifySubscribers}
+            onChange={(e) => setNotifySubscribers(e.target.checked)}
+            className="w-4 h-4"
+          />
+          <span className="text-sm text-[rgb(var(--color-text-primary))]">Notify subscribers</span>
+        </label>
+
+        {playlistChoices.length > 0 && (
+          <div>
+            <p className="text-sm font-medium text-[rgb(var(--color-text-primary))] mb-2">Playlists</p>
+            <div className="space-y-2">
+              {playlistChoices.map((playlist) => (
+                <label key={playlist.id} className="flex items-center gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={selectedPlaylistIds.includes(playlist.id)}
+                    onChange={(e) => {
+                      setSelectedPlaylistIds((current) => (
+                        e.target.checked
+                          ? [...current, playlist.id]
+                          : current.filter((id) => id !== playlist.id)
+                      ));
+                    }}
+                    className="w-4 h-4"
+                  />
+                  <span className="text-sm text-[rgb(var(--color-text-primary))]">{playlist.title}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div>
+          <label className="block text-sm font-medium text-[rgb(var(--color-text-primary))] mb-2">Language</label>
+          <select
+            value={language}
+            onChange={(e) => setLanguage(e.target.value)}
+            className="w-full px-4 py-2 bg-[rgb(var(--color-surface))] border border-[rgb(var(--color-border))] rounded-lg text-sm"
+          >
+            <option value="en">English</option>
+            <option value="es">Spanish</option>
+            <option value="fr">French</option>
+            <option value="de">German</option>
+            <option value="pt">Portuguese</option>
+            <option value="hi">Hindi</option>
+            <option value="ja">Japanese</option>
+            <option value="zh">Chinese</option>
+            <option value="ar">Arabic</option>
+            <option value="ru">Russian</option>
+            <option value="ko">Korean</option>
+            <option value="it">Italian</option>
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-[rgb(var(--color-text-primary))] mb-2">License</label>
+          <select
+            value={license}
+            onChange={(e) => setLicense(e.target.value)}
+            className="w-full px-4 py-2 bg-[rgb(var(--color-surface))] border border-[rgb(var(--color-border))] rounded-lg text-sm"
+          >
+            <option value="standard">Standard License</option>
+            <option value="creative_commons">Creative Commons - Attribution</option>
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-[rgb(var(--color-text-primary))] mb-2">
+            Blocked countries
+          </label>
+          <input
+            type="text"
+            value={blockedRegionInput}
+            onChange={(e) => setBlockedRegionInput(e.target.value.toUpperCase())}
+            placeholder="US, GB"
+            className="w-full px-4 py-2 bg-[rgb(var(--color-surface))] border border-[rgb(var(--color-border))] rounded-lg text-sm"
+          />
+        </div>
+
         <div>
           <label className="flex items-center gap-3 cursor-pointer mb-2">
             <input
               type="checkbox"
-              checked={isPremiere}
-              onChange={(e) => setIsPremiere(e.target.checked)}
+              checked={scheduleEnabled}
+              onChange={(e) => {
+                setScheduleEnabled(e.target.checked);
+                if (!e.target.checked) {
+                  setScheduledAt('');
+                  setIsPremiere(false);
+                }
+              }}
               className="w-4 h-4"
             />
             <div>
-              <span className="text-sm font-medium text-[rgb(var(--color-text-primary))]">Schedule as Premiere</span>
-              <p className="text-xs text-[rgb(var(--color-text-secondary))]">Video will debut at a scheduled time with live chat</p>
+              <span className="text-sm font-medium text-[rgb(var(--color-text-primary))]">Schedule</span>
+              <p className="text-xs text-[rgb(var(--color-text-secondary))]">Publish at a future time</p>
             </div>
           </label>
-          {isPremiere && (
-            <input
-              type="datetime-local"
-              value={scheduledAt}
-              onChange={(e) => setScheduledAt(e.target.value)}
-              min={new Date().toISOString().slice(0, 16)}
-              className="w-full px-4 py-2 bg-[rgb(var(--color-surface))] border border-[rgb(var(--color-border))] rounded-lg text-sm text-[rgb(var(--color-text-primary))] focus:border-[rgb(var(--color-primary))] outline-none"
-            />
+          {scheduleEnabled && (
+            <div className="space-y-3">
+              <input
+                type="datetime-local"
+                value={scheduledAt}
+                onChange={(e) => setScheduledAt(e.target.value)}
+                min={localDateTimeValue(new Date())}
+                className="w-full px-4 py-2 bg-[rgb(var(--color-surface))] border border-[rgb(var(--color-border))] rounded-lg text-sm text-[rgb(var(--color-text-primary))] focus:border-[rgb(var(--color-primary))] outline-none"
+              />
+              <label className="flex items-center gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isPremiere}
+                  onChange={(e) => setIsPremiere(e.target.checked)}
+                  className="w-4 h-4"
+                />
+                <span className="text-sm text-[rgb(var(--color-text-primary))]">Set as Premiere</span>
+              </label>
+            </div>
           )}
         </div>
 

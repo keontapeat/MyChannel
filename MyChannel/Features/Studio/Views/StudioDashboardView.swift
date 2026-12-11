@@ -92,7 +92,7 @@ struct StudioDashboardView: View {
                 StudioStatCard(
                     title: "Views",
                     value: formatNumber(analyticsService.channelAnalytics?.totalViews ?? 0),
-                    change: "+12.5%",
+                    change: "",
                     isPositive: true
                 )
                 .frame(width: 160)
@@ -100,15 +100,15 @@ struct StudioDashboardView: View {
                 StudioStatCard(
                     title: "Subscribers",
                     value: formatNumber(analyticsService.channelAnalytics?.totalSubscribers ?? 0),
-                    change: "+8.3%",
+                    change: "",
                     isPositive: true
                 )
                 .frame(width: 160)
                 
                 StudioStatCard(
                     title: "Watch Time",
-                    value: "2.4K hrs",
-                    change: "+15.2%",
+                    value: String(format: "%.0f hrs", (analyticsService.channelAnalytics?.totalWatchTime ?? 0) / 3600),
+                    change: "",
                     isPositive: true
                 )
                 .frame(width: 160)
@@ -116,7 +116,7 @@ struct StudioDashboardView: View {
                 StudioStatCard(
                     title: "Revenue",
                     value: "$\(String(format: "%.0f", analyticsService.channelAnalytics?.totalRevenue ?? 0.0))",
-                    change: "+18.7%",
+                    change: "",
                     isPositive: true
                 )
                 .frame(width: 160)

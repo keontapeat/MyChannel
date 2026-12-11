@@ -16,6 +16,7 @@ import FirebaseAuth
 struct ProfileDownloadsTabView: View {
     @StateObject private var offlineService = OfflineDownloadService.shared
     @StateObject private var subscriptionService = SubscriptionService.shared
+    @ObservedObject private var storeKit = StoreKitService.shared
     @State private var showingUpgrade = false
     @State private var showingDeleteAlert = false
     @State private var videoToDelete: OfflineDownload?
@@ -34,29 +35,21 @@ struct ProfileDownloadsTabView: View {
         offlineService.inProgressDownloads
     }
 
+    private var showsPlusPaywall: Bool {
+        AppConfig.Features.enableSubscriptions
+            && !subscriptionService.isPlusSubscriber
+            && !storeKit.isPremium
+            && !storeKit.isPlusSubscriber
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if !isAuthenticated {
                 signInPrompt
-            } else if !AppConfig.Features.enableSubscriptions && !subscriptionService.isPlusSubscriber {
-                // 🔥 FIX 2.1(b): Hide subscription upsell when IAPs not submitted
-                VStack(spacing: 16) {
-                    Spacer().frame(height: 32)
-                    Image(systemName: "arrow.down.circle")
-                        .font(.system(size: 48))
-                        .foregroundColor(AppTheme.Colors.textSecondary)
-                    Text("Downloads Coming Soon")
-                        .font(.system(size: 20, weight: .bold))
-                    Text("Offline downloads will be available in a future update.")
-                        .font(.system(size: 15))
-                        .foregroundColor(AppTheme.Colors.textSecondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 32)
-                    Spacer()
+            } else if showsPlusPaywall {
+                DownloadsPlusPaywallView {
+                    showingUpgrade = true
                 }
-                .frame(maxWidth: .infinity)
-            } else if AppConfig.Features.enableSubscriptions && !subscriptionService.isPlusSubscriber {
-                premiumUpgradePrompt
             } else if completedDownloads.isEmpty && inProgressDownloads.isEmpty {
                 emptyDownloadsView
             } else {
@@ -116,76 +109,6 @@ struct ProfileDownloadsTabView: View {
             Spacer().frame(height: 40)
         }
         .frame(maxWidth: .infinity)
-    }
-
-    // MARK: - Premium Upgrade Prompt
-    private var premiumUpgradePrompt: some View {
-        VStack(spacing: 24) {
-            Spacer().frame(height: 32)
-
-            ZStack {
-                Circle()
-                    .fill(Color.blue.opacity(0.1))
-                    .frame(width: 100, height: 100)
-
-                Image(systemName: "arrow.down.circle.fill")
-                    .font(.system(size: 44))
-                    .foregroundColor(.blue)
-            }
-
-            VStack(spacing: 10) {
-                Text("Download videos to watch offline")
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundColor(AppTheme.Colors.textPrimary)
-                    .multilineTextAlignment(.center)
-
-                Text("Get MyChannel Plus to download videos and watch them anywhere, even without internet.")
-                    .font(.system(size: 15))
-                    .foregroundColor(AppTheme.Colors.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 32)
-            }
-
-            VStack(spacing: 12) {
-                premiumBenefit(icon: "arrow.down.circle.fill", text: "Unlimited downloads")
-                premiumBenefit(icon: "wifi.slash", text: "Watch offline anywhere")
-                premiumBenefit(icon: "play.slash.fill", text: "Ad-free viewing")
-                premiumBenefit(icon: "hd.circle.fill", text: "Up to 1080p quality")
-            }
-            .padding(.horizontal, 40)
-
-            Button {
-                showingUpgrade = true
-                HapticManager.shared.impact(style: .medium)
-            } label: {
-                Text("Get MyChannel Plus")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundColor(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 48)
-                    .background(Color.blue)
-                    .cornerRadius(24)
-            }
-            .padding(.horizontal, 32)
-
-            Spacer().frame(height: 32)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private func premiumBenefit(icon: String, text: String) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: icon)
-                .font(.system(size: 18))
-                .foregroundColor(.blue)
-                .frame(width: 24)
-
-            Text(text)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundColor(AppTheme.Colors.textPrimary)
-
-            Spacer()
-        }
     }
 
     // MARK: - Empty Downloads
@@ -332,7 +255,12 @@ struct ProfileDownloadsTabView: View {
     // MARK: - Download Row
     private func downloadRow(_ download: OfflineDownload) -> some View {
         Button {
-            playDownloadedVideo(download)
+            if download.isExpired {
+                Task { await offlineService.renewDownload(download.id) }
+                HapticManager.shared.impact(style: .medium)
+            } else {
+                playDownloadedVideo(download)
+            }
         } label: {
             HStack(spacing: 14) {
                 // Thumbnail
@@ -371,23 +299,19 @@ struct ProfileDownloadsTabView: View {
                         .multilineTextAlignment(.leading)
 
                     HStack(spacing: 4) {
-                        Image(systemName: "arrow.down.circle.fill")
+                        Image(systemName: download.isExpired ? "exclamationmark.circle" : "arrow.down.circle.fill")
                             .font(.system(size: 10))
-                            .foregroundColor(.green)
-                        Text("Available offline")
+                            .foregroundColor(download.isExpired ? AppTheme.Colors.error : AppTheme.Colors.textSecondary)
+                        Text(download.expirationLabel)
                             .font(.system(size: 13))
-                            .foregroundColor(AppTheme.Colors.textSecondary)
+                            .foregroundColor(download.isExpired ? AppTheme.Colors.error : AppTheme.Colors.textSecondary)
                     }
                     .lineLimit(1)
 
                     HStack(spacing: 8) {
-                        Text(download.quality.displayName)
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(download.quality.color)
-                            .cornerRadius(3)
+                        Text(download.quality.youtubePickerLabel)
+                            .font(.system(size: 11))
+                            .foregroundColor(AppTheme.Colors.textTertiary)
 
                         Text(ByteCountFormatter.string(fromByteCount: Int64(download.fileSize), countStyle: .file))
                             .font(.system(size: 11))

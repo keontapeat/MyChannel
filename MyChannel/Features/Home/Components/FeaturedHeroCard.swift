@@ -18,6 +18,7 @@ struct FeaturedHeroCard: View {
 
     @State private var isPressed = false
     @State private var isBuffering = false
+    @ObservedObject private var identity = LiveProfileIdentity.shared
     @EnvironmentObject private var appState: AppState
 
     /// Whether this video URL can be played directly by AVPlayer (Firebase Storage, local files, direct MP4s).
@@ -52,7 +53,6 @@ struct FeaturedHeroCard: View {
                     //    is blocked, which would replace the thumbnail with an error.
                     //    YouTube always stays on the static `posterImage` base layer.
                     if isActive && !isPreview && isDirectPlayable {
-                        // Firebase Storage / local file / direct link → native AVPlayer loop
                         MutedLoopVideoPlayer(videoURL: video.videoURL, isActive: isActive)
                             .transition(.opacity)
                             .allowsHitTesting(false)
@@ -125,7 +125,7 @@ struct FeaturedHeroCard: View {
     private var bottomContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                Label(video.creator.displayName, systemImage: "person.crop.circle.fill")
+                Label(identity.displayName(for: video.creator.id, fallback: video.creator.displayName), systemImage: "person.crop.circle.fill")
                     .lineLimit(1)
                 Text("·")
                 Label(video.formattedViewCount, systemImage: "eye.fill")

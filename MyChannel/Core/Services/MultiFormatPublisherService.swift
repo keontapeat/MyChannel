@@ -82,6 +82,25 @@ final class MultiFormatPublisherService: ObservableObject {
         return job.id
     }
 
+    func queueJob(sourceVideoId: String, creatorUid: String, formats: [OutputFormat]) async throws -> String {
+        guard AppConfig.Features.enableMultiFormatPublisher else { return "" }
+        let requested = formats.isEmpty ? [OutputFormat.flick] : formats
+        #if canImport(FirebaseFirestore)
+        let ref = Firestore.firestore().collection("multi_format_jobs").document()
+        try await ref.setData([
+            "sourceVideoId": sourceVideoId,
+            "creatorUid": creatorUid,
+            "formats": requested.map(\.rawValue),
+            "formatCount": requested.count,
+            "status": MultiFormatStatus.queued.rawValue,
+            "createdAt": FieldValue.serverTimestamp()
+        ])
+        return ref.documentID
+        #else
+        return ""
+        #endif
+    }
+
     func loadJobs(creatorUid: String) async throws {
         guard AppConfig.Features.enableMultiFormatPublisher else { return }
         #if canImport(FirebaseFirestore)
@@ -90,9 +109,13 @@ final class MultiFormatPublisherService: ObservableObject {
             .order(by: "createdAt", descending: true).limit(to: 20).getDocuments()
         jobs = snap.documents.compactMap { doc in
             let d = doc.data()
+            let requested = (d["formats"] as? [String]) ?? []
             return MultiFormatJob(
                 id: doc.documentID, sourceVideoId: d["sourceVideoId"] as? String ?? "",
-                creatorUid: d["creatorUid"] as? String ?? "", formats: [],
+                creatorUid: d["creatorUid"] as? String ?? "",
+                formats: requested.map {
+                    FormatOutput(id: $0, type: OutputFormat(rawValue: $0) ?? .flick, outputId: nil, outputURL: nil, status: "queued")
+                },
                 status: MultiFormatStatus(rawValue: d["status"] as? String ?? "") ?? .queued,
                 createdAt: (d["createdAt"] as? Timestamp)?.dateValue() ?? Date()
             )

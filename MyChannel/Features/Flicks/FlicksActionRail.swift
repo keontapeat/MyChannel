@@ -84,11 +84,12 @@ struct FlicksActionRail: View {
                     AppAsyncImage(
                         url: URL(string: musicTrack.albumArt),
                         content: { $0.resizable().aspectRatio(contentMode: .fill) },
-                        placeholder: { Circle().fill(Color.white.opacity(0.3)) }
+                        placeholder: { RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.55)) }
                     )
                     .frame(width: 44, height: 44)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.8), lineWidth: 1.5))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.black.opacity(0.7), lineWidth: 3))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.9), lineWidth: 1.5))
                     .rotationEffect(.degrees(reduceMotion ? 0 : albumArtRotation))
                 }
                 .buttonStyle(ScaleButtonStyle())
@@ -97,6 +98,8 @@ struct FlicksActionRail: View {
         }
         .padding(.trailing, trailingPadding)
         .padding(.bottom, bottomPadding)
+        .padding(.vertical, 8)
+        .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
     }
 
     private func railButton(
@@ -111,9 +114,9 @@ struct FlicksActionRail: View {
             VStack(spacing: 6) {
                 ZStack {
                     Circle()
-                        .fill(Color.black.opacity(0.36))
+                        .fill(Color.black.opacity(0.62))
                         .frame(width: 48, height: 48)
-                        .overlay(Circle().stroke(Color.white.opacity(0.08), lineWidth: 1))
+                        .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 1))
 
                     Image(systemName: icon)
                         .font(.system(size: 24, weight: .medium))
@@ -125,6 +128,7 @@ struct FlicksActionRail: View {
                     Text(count)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(.white)
+                        .shadow(color: .black.opacity(0.7), radius: 2, y: 1)
                 }
             }
         }
@@ -156,7 +160,8 @@ struct FlicksActionRail: View {
         tags: [],
         musicTrack: nil,
         contentSource: .userUploaded,
-        externalID: nil
+        externalID: nil,
+        engagementStore: .flicks
     )
     return ZStack {
         Color.black.ignoresSafeArea()

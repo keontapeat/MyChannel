@@ -65,8 +65,21 @@ final class ContentLicensingOutboundService: ObservableObject {
         let snap = try await Firestore.firestore()
             .collection("licensing_deals").whereField("creatorUid", isEqualTo: creatorUid)
             .order(by: "createdAt", descending: true).getDocuments()
-        deals = snap.documents.compactMap { doc in
-            try? doc.data(as: LicensingDeal.self)
+        deals = snap.documents.map { doc in
+            let d = doc.data()
+            return LicensingDeal(
+                id: doc.documentID,
+                videoId: d["videoId"] as? String ?? "",
+                creatorUid: d["creatorUid"] as? String ?? creatorUid,
+                licensee: d["licensee"] as? String ?? "",
+                territories: d["territories"] as? [String] ?? [],
+                exclusivity: Exclusivity(rawValue: d["exclusivity"] as? String ?? "") ?? .nonExclusive,
+                termMonths: d["termMonths"] as? Int ?? 0,
+                revenueSharePercent: d["revenueSharePercent"] as? Double ?? 0,
+                drmPackaged: d["drmPackaged"] as? Bool ?? false,
+                status: DealStatus(rawValue: d["status"] as? String ?? "") ?? .draft,
+                createdAt: (d["createdAt"] as? Timestamp)?.dateValue() ?? Date()
+            )
         }
         #endif
     }
@@ -85,6 +98,15 @@ final class ContentLicensingOutboundService: ObservableObject {
         return ref.documentID
         #else
         return ""
+        #endif
+    }
+
+    func updateStatus(dealId: String, status: DealStatus) async throws {
+        guard AppConfig.Features.enableContentLicensingOutbound else { return }
+        #if canImport(FirebaseFirestore)
+        try await Firestore.firestore()
+            .collection("licensing_deals").document(dealId)
+            .updateData(["status": status.rawValue])
         #endif
     }
 

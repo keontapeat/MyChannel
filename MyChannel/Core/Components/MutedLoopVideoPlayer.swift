@@ -22,7 +22,10 @@ struct MutedLoopVideoPlayer: UIViewRepresentable {
 
         // Pause/resume based on active state
         if isActive {
-            if uiView.player?.rate == 0 {
+            if uiView.releasedPreview {
+                uiView.releasedPreview = false
+                configure(view: uiView, coordinator: context.coordinator)
+            } else if uiView.player?.rate == 0 {
                 uiView.player?.play()
             }
         } else {
@@ -68,7 +71,7 @@ struct MutedLoopVideoPlayer: UIViewRepresentable {
             guard view.currentURL == url else { return }
             
             let item = AVPlayerItem(asset: asset)
-            item.preferredForwardBufferDuration = 8.0
+            item.preferredForwardBufferDuration = 1.0
 
             let player = AVPlayer(playerItem: item)
             player.isMuted = true
@@ -111,13 +114,16 @@ struct MutedLoopVideoPlayer: UIViewRepresentable {
                 _ = player
             }
 
-            // Pause/resume for fullscreen covers
+            // Pause/resume for fullscreen covers. Drop the 4K item so the
+            // detail player can open without two decoders on the main thread.
             coordinator.pauseObserver = NotificationCenter.default.addObserver(
                 forName: NSNotification.Name("LivePreviewsShouldPause"),
                 object: nil,
                 queue: .main
-            ) { [weak player] _ in
-                player?.pause()
+            ) { [weak view] _ in
+                view?.player?.pause()
+                view?.player?.replaceCurrentItem(with: nil)
+                view?.releasedPreview = true
             }
             coordinator.resumeObserver = NotificationCenter.default.addObserver(
                 forName: NSNotification.Name("LivePreviewsShouldResume"),
@@ -153,6 +159,7 @@ final class PlayerContainerView: UIView {
     var player: AVPlayer?
     var playerLayer: AVPlayerLayer?
     var currentURL: String?
+    var releasedPreview = false
 
     override func layoutSubviews() {
         super.layoutSubviews()

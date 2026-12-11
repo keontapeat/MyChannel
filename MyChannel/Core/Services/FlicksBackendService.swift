@@ -214,7 +214,8 @@ class FlicksBackendService: ObservableObject {
             tags: data["tags"] as? [String] ?? [],
             musicTrack: musicTrack,
             contentSource: .userUploaded,
-            externalID: data["externalID"] as? String
+            externalID: data["externalID"] as? String,
+            engagementStore: .flicks
         )
     }
     
@@ -522,7 +523,8 @@ class FlicksBackendService: ObservableObject {
             tags: metadata.tags,
             musicTrack: nil,
             contentSource: .userUploaded,
-            externalID: nil
+            externalID: nil,
+            engagementStore: .flicks
         )
         #else
         throw FlicksError.firestoreUnavailable

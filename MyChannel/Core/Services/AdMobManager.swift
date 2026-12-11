@@ -7,6 +7,7 @@
 
 import Foundation
 import SwiftUI
+import AppTrackingTransparency
 
 #if canImport(GoogleMobileAds)
 import GoogleMobileAds
@@ -47,7 +48,7 @@ final class AdMobManager: NSObject, ObservableObject {
             #if DEBUG
             return testRewarded
             #else
-            return AppSecrets.admobPrerollVideoUnitID.isEmpty ? "ca-app-pub-6523548415882152/PREROLL00" : AppSecrets.admobPrerollVideoUnitID
+            return shipable(AppSecrets.admobPrerollVideoUnitID)
             #endif
         }
         
@@ -55,7 +56,7 @@ final class AdMobManager: NSObject, ObservableObject {
             #if DEBUG
             return testRewarded
             #else
-            return AppSecrets.admobRewardedVideoUnitID.isEmpty ? "ca-app-pub-6523548415882152/REWARDED0" : AppSecrets.admobRewardedVideoUnitID
+            return shipable(AppSecrets.admobRewardedVideoUnitID)
             #endif
         }
         
@@ -63,7 +64,7 @@ final class AdMobManager: NSObject, ObservableObject {
             #if DEBUG
             return testInterstitial
             #else
-            return AppSecrets.admobInterstitialUnitID.isEmpty ? "ca-app-pub-6523548415882152/INTERSTIT" : AppSecrets.admobInterstitialUnitID
+            return shipable(AppSecrets.admobInterstitialUnitID)
             #endif
         }
         
@@ -71,7 +72,7 @@ final class AdMobManager: NSObject, ObservableObject {
             #if DEBUG
             return testBanner
             #else
-            return AppSecrets.admobBannerUnitID.isEmpty ? "ca-app-pub-6523548415882152/BANNER000" : AppSecrets.admobBannerUnitID
+            return shipable(AppSecrets.admobBannerUnitID)
             #endif
         }
         
@@ -79,7 +80,7 @@ final class AdMobManager: NSObject, ObservableObject {
             #if DEBUG
             return testNative
             #else
-            return AppSecrets.admobNativeUnitID.isEmpty ? "ca-app-pub-6523548415882152/NATIVE000" : AppSecrets.admobNativeUnitID
+            return shipable(AppSecrets.admobNativeUnitID)
             #endif
         }
         
@@ -87,8 +88,28 @@ final class AdMobManager: NSObject, ObservableObject {
             #if DEBUG
             return testAppOpen
             #else
-            return AppSecrets.admobAppOpenUnitID.isEmpty ? "ca-app-pub-6523548415882152/APPOPEN00" : AppSecrets.admobAppOpenUnitID
+            return shipable(AppSecrets.admobAppOpenUnitID)
             #endif
+        }
+
+        /// True only for a real AdMob unit (`ca-app-pub-<digits>/<digits>`).
+        /// Release builds also reject Google's public sample publisher.
+        static func isShipable(_ id: String) -> Bool {
+            guard id.range(of: #"^ca-app-pub-\d+/\d+$"#, options: .regularExpression) != nil else {
+                return false
+            }
+            #if !DEBUG
+            if id.contains("3940256099942544") { return false }
+            #endif
+            return true
+        }
+
+        static func shipable(_ id: String) -> String {
+            isShipable(id) ? id : ""
+        }
+
+        static var hasAnyShipableUnit: Bool {
+            [prerollVideo, rewardedVideo, interstitial, banner, native, appOpen].contains(where: isShipable)
         }
     }
     
@@ -99,22 +120,54 @@ final class AdMobManager: NSObject, ObservableObject {
     private var appOpenAd: GADAppOpenAd?
     #endif
     
+    private var usesNonPersonalizedAds = true
+    private var hasAppliedTrackingDetermination = false
+
     private override init() {
         super.init()
     }
     
     // MARK: - SDK Initialization
     
-    /// Initialize the Google Mobile Ads SDK
-    /// Call this ONCE at app startup (in FirebaseAppDelegate)
+    /// Guideline 5.1.2(i): Initialize only after ATT is resolved (authorized or denied).
+    func initializeAfterTrackingDetermined(_ status: ATTrackingManager.AuthorizationStatus) async {
+        usesNonPersonalizedAds = status != .authorized
+        hasAppliedTrackingDetermination = true
+        initialize()
+    }
+
+    #if canImport(GoogleMobileAds)
+    /// Builds an ad request respecting ATT (non-personalized when tracking denied).
+    func makeAdRequest() -> GADRequest {
+        let request = GADRequest()
+        if usesNonPersonalizedAds {
+            let extras = GADExtras()
+            extras.additionalParameters = ["npa": "1"]
+            request.register(extras)
+        }
+        return request
+    }
+    #endif
+
+    /// Initialize the Google Mobile Ads SDK (internal — use `initializeAfterTrackingDetermined`).
     func initialize() {
         guard !isInitialized else {
             print("✅ [AdMob] Already initialized")
             return
         }
-        
+
         #if canImport(GoogleMobileAds)
-        print("🚀 [AdMob] Initializing Google Mobile Ads SDK...")
+        guard hasAppliedTrackingDetermination else {
+            print("⏳ [AdMob] Waiting for ATT resolution before SDK start")
+            return
+        }
+
+        guard AdUnitIDs.hasAnyShipableUnit else {
+            print("⏳ [AdMob] No production ad unit IDs configured — SDK will not start")
+            return
+        }
+
+        print("🚀 [AdMob] Initializing Google Mobile Ads SDK (NPA: \(usesNonPersonalizedAds))...")
         
         // Start the SDK
         GADMobileAds.sharedInstance().start { [weak self] status in
@@ -173,10 +226,14 @@ final class AdMobManager: NSObject, ObservableObject {
             print("⚠️ [AdMob] SDK not initialized yet")
             return
         }
+        guard AdUnitIDs.isShipable(AdUnitIDs.rewardedVideo) else {
+            print("⏳ [AdMob] Skipping rewarded load — unit ID is not a production ID")
+            return
+        }
         
         isLoadingAd = true
         
-        let request = GADRequest()
+        let request = makeAdRequest()
         
         GADRewardedAd.load(withAdUnitID: AdUnitIDs.rewardedVideo, request: request) { [weak self] ad, error in
             Task { @MainActor in
@@ -262,8 +319,12 @@ final class AdMobManager: NSObject, ObservableObject {
     func loadInterstitialAd() {
         #if canImport(GoogleMobileAds)
         guard isInitialized else { return }
+        guard AdUnitIDs.isShipable(AdUnitIDs.interstitial) else {
+            print("⏳ [AdMob] Skipping interstitial load — unit ID is not a production ID")
+            return
+        }
         
-        let request = GADRequest()
+        let request = makeAdRequest()
         
         GADInterstitialAd.load(withAdUnitID: AdUnitIDs.interstitial, request: request) { [weak self] ad, error in
             Task { @MainActor in
@@ -308,8 +369,12 @@ final class AdMobManager: NSObject, ObservableObject {
     func loadAppOpenAd() {
         #if canImport(GoogleMobileAds)
         guard isInitialized else { return }
+        guard AdUnitIDs.isShipable(AdUnitIDs.appOpen) else {
+            print("⏳ [AdMob] Skipping app-open load — unit ID is not a production ID")
+            return
+        }
         
-        let request = GADRequest()
+        let request = makeAdRequest()
         
         GADAppOpenAd.load(withAdUnitID: AdUnitIDs.appOpen, request: request) { [weak self] ad, error in
             Task { @MainActor in
@@ -432,9 +497,13 @@ struct BannerAdView: UIViewRepresentable {
     
     func makeUIView(context: Context) -> GADBannerView {
         let bannerView = GADBannerView(adSize: GADAdSizeBanner)
+        guard AdMobManager.AdUnitIDs.isShipable(adUnitID) else {
+            bannerView.isHidden = true
+            return bannerView
+        }
         bannerView.adUnitID = adUnitID
         bannerView.rootViewController = context.coordinator.rootViewController
-        bannerView.load(GADRequest())
+        bannerView.load(AdMobManager.shared.makeAdRequest())
         return bannerView
     }
     

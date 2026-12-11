@@ -15,8 +15,10 @@ struct LiveStreamingStudioView: View {
 
     @State private var isLive = false
     @State private var streamKey = ""
+    @State private var rtmpURL = ""
     @State private var streamTitle = ""
     @State private var streamDescription = ""
+    @State private var viewerCount = 0
     @State private var activeStreamId: String?
     @State private var pastStreams: [StudioLiveSessionService.StudioLiveSession] = []
     @State private var isStarting = false
@@ -40,8 +42,21 @@ struct LiveStreamingStudioView: View {
         }
         .navigationTitle("Live Streaming")
         .task {
-            if streamKey.isEmpty { streamKey = generateStreamKey() }
             await loadPastStreams()
+        }
+        .task(id: activeStreamId) {
+            guard let id = activeStreamId else { return }
+            while !Task.isCancelled {
+                if let status = try? await LiveControlService.shared.status(id: id) {
+                    viewerCount = status.viewerCount ?? viewerCount
+                    if status.status == "ended" {
+                        isLive = false
+                        activeStreamId = nil
+                        break
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+            }
         }
     }
 
@@ -101,7 +116,7 @@ struct LiveStreamingStudioView: View {
                         .foregroundColor(.red)
                 }
                 Spacer()
-                Text("\(liveService.isLoading ? 0 : 0) viewers")
+                Text("\(viewerCount) viewers")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(.secondary)
             }
@@ -163,7 +178,16 @@ struct LiveStreamingStudioView: View {
             .padding(12)
             .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 8))
 
-            Text("Use this key in your streaming software (OBS, Streamlabs, etc.)")
+            if !rtmpURL.isEmpty {
+                Text(rtmpURL)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(.secondary)
+                    .textSelection(.enabled)
+            }
+
+            Text(streamKey.isEmpty
+                 ? "Your stream key is issued when you start a broadcast."
+                 : "Use this key in OBS or Streamlabs. It is created by the live server, not on this device.")
                 .font(.system(size: 12))
                 .foregroundColor(.secondary)
         }
@@ -201,13 +225,15 @@ struct LiveStreamingStudioView: View {
         isStarting = true
         errorMessage = nil
         do {
-            let id = try await liveService.startSession(
+            let started = try await liveService.startSession(
                 streamerId: creatorId,
                 title: streamTitle,
                 description: streamDescription
             )
             await MainActor.run {
-                activeStreamId = id
+                activeStreamId = started.id
+                streamKey = started.streamKey
+                rtmpURL = started.rtmpURL
                 isLive = true
                 isStarting = false
                 HapticManager.shared.notification(type: .success)
@@ -227,15 +253,18 @@ struct LiveStreamingStudioView: View {
         }
         do {
             try await liveService.endSession(streamId: id)
+            await MainActor.run {
+                isLive = false
+                activeStreamId = nil
+                viewerCount = 0
+                HapticManager.shared.impact(style: .medium)
+            }
+            await loadPastStreams()
         } catch {
-            print("⚠️ [LiveStudio] end session failed: \(error.localizedDescription)")
+            await MainActor.run {
+                errorMessage = error.localizedDescription
+            }
         }
-        await MainActor.run {
-            isLive = false
-            activeStreamId = nil
-            HapticManager.shared.impact(style: .medium)
-        }
-        await loadPastStreams()
     }
 
     private func loadPastStreams() async {
@@ -251,9 +280,6 @@ struct LiveStreamingStudioView: View {
         }
     }
 
-    private func generateStreamKey() -> String {
-        "sk_live_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(24).lowercased()
-    }
 }
 
 struct LiveStatCard: View {

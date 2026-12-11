@@ -228,6 +228,13 @@ service firebase.storage {
       allow create, update: if (ownsVideo(videoId) || isAdmin()) && isCaption();
       allow delete: if ownsVideo(videoId) || isAdmin();
     }
+
+    // 🔊 AUDIO DUBS - public read, authoritative video owner write
+    match /dubs/{videoId}/{filename} {
+      allow read: if true;
+      allow create, update: if (ownsVideo(videoId) || isAdmin()) && isAudio();
+      allow delete: if ownsVideo(videoId) || isAdmin();
+    }
     
     // 🎬 VIDEO CHAPTER THUMBNAILS - public read, authoritative owner write
     match /chapter_thumbnails/{videoId}/{filename} {

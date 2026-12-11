@@ -18,6 +18,29 @@ final class VideoFirestoreService: ObservableObject {
     static let shared = VideoFirestoreService()
     private init() {}
 
+    /// Serves thumbnail A/B for viewers. The creator always sees the primary image.
+    private func displayThumbnailURL(from data: [String: Any], videoId: String, creatorId: String) -> String {
+        let primary = Video.sanitizedThumbnailURL(
+            (data["thumbnailUrl"] as? String) ?? (data["thumbnailURL"] as? String) ?? ""
+        )
+        let variant = Video.sanitizedThumbnailURL(data["thumbnailVariantB"] as? String ?? "")
+        guard !variant.isEmpty, variant != primary else { return primary }
+        guard let viewerId = AuthenticationManager.shared.currentUser?.id,
+              !viewerId.isEmpty,
+              viewerId != creatorId else { return primary }
+        var hash: UInt32 = 2166136261
+        for byte in (viewerId + ":" + videoId).utf8 {
+            hash ^= UInt32(byte)
+            hash &*= 16777619
+        }
+        let useVariantB = hash % 2 == 1
+        let servedVariant = useVariantB ? "B" : "A"
+        Task {
+            await ThumbnailExperimentService.shared.noteImpression(videoId: videoId, variant: servedVariant)
+        }
+        return useVariantB ? variant : primary
+    }
+
     enum ServiceError: Error { case firebaseNotConfigured }
     #if canImport(FirebaseFirestore)
     /// Firestore handle, but only once FirebaseApp is configured.
@@ -429,10 +452,10 @@ final class VideoFirestoreService: ObservableObject {
 
                 let creator = User(
                     id: (d["creatorId"] as? String) ?? (d["userId"] as? String) ?? creatorId,
-                    username: d["creatorUsername"] as? String ?? AppState.shared.currentUser?.username ?? "creator",
-                    displayName: d["creatorDisplayName"] as? String ?? AppState.shared.currentUser?.displayName ?? "Creator",
+                    username: LiveProfileIdentity.shared.username(for: (d["creatorId"] as? String) ?? creatorId, fallback: d["creatorUsername"] as? String ?? AppState.shared.currentUser?.username ?? "creator"),
+                    displayName: LiveProfileIdentity.shared.displayName(for: (d["creatorId"] as? String) ?? creatorId, fallback: d["creatorDisplayName"] as? String ?? AppState.shared.currentUser?.displayName ?? "Creator"),
                     email: AppState.shared.currentUser?.email ?? "",
-                    profileImageURL: d["creatorProfileImage"] as? String ?? AppState.shared.currentUser?.profileImageURL,
+                    profileImageURL: LiveProfileIdentity.shared.imageURL(for: (d["creatorId"] as? String) ?? creatorId, fallback: d["creatorProfileImage"] as? String ?? AppState.shared.currentUser?.profileImageURL),
                     bannerImageURL: AppState.shared.currentUser?.bannerImageURL,
                     bio: AppState.shared.currentUser?.bio,
                     subscriberCount: AppState.shared.currentUser?.subscriberCount ?? 0,
@@ -442,9 +465,7 @@ final class VideoFirestoreService: ObservableObject {
                     createdAt: AppState.shared.currentUser?.createdAt ?? Date()
                 )
 
-                let thumbnailURL = Video.sanitizedThumbnailURL(
-                    (d["thumbnailUrl"] as? String) ?? (d["thumbnailURL"] as? String) ?? ""
-                )
+                let thumbnailURL = displayThumbnailURL(from: d, videoId: doc.documentID, creatorId: creatorId)
                 let videoURL = (d["videoUrl"] as? String) ?? (d["videoURL"] as? String) ?? ""
                 let categoryRaw = (d["category"] as? String)?.lowercased() ?? "entertainment"
                 let category = VideoCategory(rawValue: categoryRaw) ?? .entertainment
@@ -577,10 +598,10 @@ final class VideoFirestoreService: ObservableObject {
                 if !creatorId.isEmpty && !embeddedName.isEmpty {
                     creator = User(
                         id: creatorId,
-                        username: d["creatorUsername"] as? String ?? "user",
-                        displayName: embeddedName,
+                        username: LiveProfileIdentity.shared.username(for: creatorId, fallback: d["creatorUsername"] as? String ?? "user"),
+                        displayName: LiveProfileIdentity.shared.displayName(for: creatorId, fallback: embeddedName),
                         email: "",
-                        profileImageURL: d["creatorProfileImage"] as? String ?? d["creatorAvatarURL"] as? String,
+                        profileImageURL: LiveProfileIdentity.shared.imageURL(for: creatorId, fallback: d["creatorProfileImage"] as? String ?? d["creatorAvatarURL"] as? String),
                         bannerImageURL: nil,
                         bio: nil,
                         subscriberCount: 0,
@@ -614,7 +635,11 @@ final class VideoFirestoreService: ObservableObject {
                     id: doc.documentID,
                     title: d["title"] as? String ?? "",
                     description: d["description"] as? String ?? "",
-                    thumbnailURL: Video.sanitizedThumbnailURL(d["thumbnailUrl"] as? String ?? d["thumbnailURL"] as? String ?? ""),
+                    thumbnailURL: displayThumbnailURL(
+                        from: d,
+                        videoId: doc.documentID,
+                        creatorId: (d["creatorId"] as? String) ?? (d["userId"] as? String) ?? creator.id
+                    ),
                     videoURL: rawVideoUrl,
                     duration: (d["duration"] as? Double) ?? 0,
                     viewCount: viewCount,
@@ -766,7 +791,11 @@ final class VideoFirestoreService: ObservableObject {
                     id: doc.documentID,
                     title: d["title"] as? String ?? "",
                     description: d["description"] as? String ?? "",
-                    thumbnailURL: Video.sanitizedThumbnailURL((d["thumbnailUrl"] as? String) ?? (d["thumbnailURL"] as? String) ?? ""),
+                    thumbnailURL: displayThumbnailURL(
+                        from: d,
+                        videoId: doc.documentID,
+                        creatorId: (d["creatorId"] as? String) ?? (d["userId"] as? String) ?? ""
+                    ),
                     videoURL: (d["videoUrl"] as? String) ?? (d["videoURL"] as? String) ?? "",
                     duration: (d["duration"] as? Double) ?? 0,
                     viewCount: finalViewCount, // 🔥 FIX: Use the synced count

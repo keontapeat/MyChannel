@@ -40,6 +40,61 @@ struct FreeMovie: Identifiable, Codable {
     var genreString: String {
         genre.map { $0.rawValue.capitalized }.joined(separator: ", ")
     }
+
+    /// Studio titles shipped for App Review: posters + official YouTube trailer only.
+    /// Full movie files require `AppConfig.Features.enableThirdPartyCatalog`.
+    var isApprovalSafePreview: Bool {
+        id.hasPrefix("yt-") && !(trailerURL?.isEmpty ?? true)
+    }
+
+    /// Parses `tmdb-12345` style ids from the catalog.
+    var tmdbNumericID: Int? {
+        if id.hasPrefix("tmdb-") { return Int(id.dropFirst(5)) }
+        return nil
+    }
+
+    /// Patch sparse remote rows after TMDB credits / details load.
+    func withMetadata(
+        cast: [String]? = nil,
+        director: String? = nil,
+        runtime: Int? = nil,
+        genre: [MovieGenre]? = nil,
+        trailerURL: String? = nil
+    ) -> FreeMovie {
+        FreeMovie(
+            id: id,
+            title: title,
+            posterURL: posterURL,
+            backdropURL: backdropURL,
+            overview: overview,
+            releaseDate: releaseDate,
+            runtime: runtime ?? self.runtime,
+            genre: genre ?? self.genre,
+            rating: rating,
+            imdbRating: imdbRating,
+            streamingSource: streamingSource,
+            streamURL: streamURL,
+            trailerURL: trailerURL ?? self.trailerURL,
+            cast: cast ?? self.cast,
+            director: {
+                if let director, !director.isEmpty { return director }
+                return self.director
+            }(),
+            year: year,
+            language: language,
+            country: country,
+            isAvailable: isAvailable
+        )
+    }
+
+    /// Curated blockbuster rows (Home hero, Movies hub) while licensing is pending.
+    static var approvalSafeBlockbusters: [FreeMovie] {
+        var seen = Set<String>()
+        return sampleMovies.filter { movie in
+            guard movie.isApprovalSafePreview, movie.isAvailable else { return false }
+            return seen.insert(movie.id).inserted
+        }
+    }
 }
 
 
@@ -70,8 +125,40 @@ extension FreeMovie {
         return archiveStreamIdentifier
     }
     
+    /// YouTube video ids to try for in-app trailer playback (primary trailer first).
+    var trailerPlaybackVideoIDs: [String] {
+        var ids: [String] = []
+        func appendID(from urlString: String?) {
+            guard let urlString,
+                  let id = Self.youtubeID(from: urlString),
+                  !ids.contains(id) else { return }
+            ids.append(id)
+        }
+        appendID(from: trailerURL)
+        if streamURL != trailerURL {
+            appendID(from: streamURL)
+        }
+        return ids
+    }
+
     var posterCandidates: [URL] {
         var urls: [URL] = []
+
+        // Studio blockbusters — TMDB poster only; skip archive/IA fallbacks.
+        if id.hasPrefix("yt-") {
+            if !posterURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               let u = URL(string: posterURL),
+               PosterURLValidator.isAllowed(posterURL) {
+                urls.append(u)
+            }
+            if let t = trailerURL,
+               let vid = Self.youtubeID(from: t),
+               let u = URL(string: "https://i.ytimg.com/vi/\(vid)/hqdefault.jpg") {
+                urls.append(u)
+            }
+            var seen = Set<String>()
+            return urls.filter { seen.insert($0.absoluteString).inserted }
+        }
 
         // 1) Internet Archive cover derived from the REAL identifier embedded in the
         //    stream URL (e.g. /download/CC_1921_02_06_TheKid/...). This is the most

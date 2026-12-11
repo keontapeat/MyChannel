@@ -34,6 +34,8 @@ struct UploadView: View {
     @State private var restoreDraft: UploadDraft?
     @State private var isSavingDraft = false
     @State private var showAIActions = false
+    @State private var creatorPlaylists: [Playlist] = []
+    @State private var liveProcessingStatus = "uploaded"
     
     // New enhancement states
     @State private var showUploadTips = false
@@ -205,6 +207,9 @@ struct UploadView: View {
         }
         .task {
             if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] != "1" {
+                if let userId = AuthenticationManager.shared.currentUser?.id, !userId.isEmpty {
+                    creatorPlaylists = (try? await PlaylistFirestoreService.shared.getPlaylists(for: userId)) ?? []
+                }
                 if let draft = UploadDraftStorage.shared.latest(),
                    uploadManager.videoURL == nil {
                     restoreDraft = draft
@@ -755,7 +760,7 @@ struct UploadView: View {
                         text: $uploadManager.description,
                         placeholder: "Describe your video",
                         icon: "text.bubble",
-                        maxLength: 500
+                        maxLength: 5000
                     )
 
                     // AI Title/Description & Chapters Optimizer
@@ -922,6 +927,22 @@ struct UploadView: View {
                     }
                     .toggleStyle(SwitchToggleStyle(tint: AppTheme.Colors.primary))
 
+                    Toggle(isOn: $uploadManager.monetizationEnabled) {
+                        Text("Monetization")
+                            .font(.system(size: 15, weight: .medium))
+                    }
+                    .toggleStyle(SwitchToggleStyle(tint: AppTheme.Colors.primary))
+
+                    UploadPlaylistPicker(
+                        selected: $uploadManager.selectedPlaylists,
+                        playlists: creatorPlaylists
+                    )
+
+                    TextField("Blocked countries (US, GB)", text: $uploadManager.blockedRegionCodes)
+                        .textInputAutocapitalization(.characters)
+                        .font(.system(size: 15))
+                        .accessibilityLabel("Blocked country codes")
+
                     Toggle(isOn: $uploadManager.isScheduled) {
                         Text("Schedule upload")
                             .font(.system(size: 15, weight: .medium))
@@ -970,6 +991,34 @@ struct UploadView: View {
                     .pickerStyle(.menu)
                 }
                 
+                detailCard(title: "Captions & dubs") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Button {
+                            HapticManager.shared.impact(style: .light)
+                            showCaptionLangDialog = true
+                        } label: {
+                            Text(uploadManager.pendingCaptions.isEmpty ? "Add captions" : "Captions (\(uploadManager.pendingCaptions.count))")
+                                .font(.system(size: 15, weight: .semibold))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundColor(AppTheme.Colors.primary)
+                        .accessibilityLabel("Add captions")
+
+                        Button {
+                            HapticManager.shared.impact(style: .light)
+                            showDubLangDialog = true
+                        } label: {
+                            Text(uploadManager.pendingDubs.isEmpty ? "Add audio dub" : "Dubs (\(uploadManager.pendingDubs.count))")
+                                .font(.system(size: 15, weight: .semibold))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundColor(AppTheme.Colors.primary)
+                        .accessibilityLabel("Add audio dub")
+                    }
+                }
+
                 detailCard(title: "Auto-Dub & Localization") {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Reach a global audience with AI-generated audio dubs.")
@@ -1211,6 +1260,13 @@ struct UploadView: View {
                 Spacer()
             }
 
+            if let error = uploadManager.uploadError {
+                Text(error)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(AppTheme.Colors.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
             Button {
                 HapticManager.shared.impact(style: .heavy)
                 withAnimation(.spring(response: 0.6, dampingFraction: 0.8)) {
@@ -1218,12 +1274,14 @@ struct UploadView: View {
                 }
                 uploadManager.isFlicksMode = (creationMode == .flicks)
                 Task {
-                    await uploadManager.uploadVideo()
-                    if uploadManager.uploadError == nil {
+                    switch await uploadManager.uploadVideo() {
+                    case .success:
                         withAnimation(.spring(response: 0.8, dampingFraction: 0.6)) {
                             uploadStep = .completed
                         }
-                    } else {
+                    case .ignored:
+                        break
+                    case .cancelled, .failed:
                         withAnimation {
                             uploadStep = .addDetails
                         }
@@ -1293,7 +1351,7 @@ struct UploadView: View {
                         Text("\(Int(uploadManager.uploadProgress * 100))%")
                             .font(.system(size: 42, weight: .bold))
                             .foregroundColor(AppTheme.Colors.textPrimary)
-                        Text("Uploading")
+                        Text(uploadManager.isCompressing ? "Preparing Flick" : "Uploading")
                             .font(.system(size: 15, weight: .medium))
                             .foregroundColor(AppTheme.Colors.textSecondary)
                     }
@@ -1365,11 +1423,15 @@ struct UploadView: View {
                     Button("Try Again") {
                         HapticManager.shared.impact(style: .medium)
                         Task {
-                            await uploadManager.uploadVideo()
-                            if uploadManager.uploadError == nil {
+                            switch await uploadManager.uploadVideo() {
+                            case .success:
                                 withAnimation(.spring(response: 0.8, dampingFraction: 0.6)) {
                                     uploadStep = .completed
                                 }
+                            case .ignored, .cancelled:
+                                break
+                            case .failed:
+                                break
                             }
                         }
                     }
@@ -1436,13 +1498,15 @@ struct UploadView: View {
                     .animation(.spring(response: 0.6, dampingFraction: 0.7), value: showingSuccessAnimation)
                     
                     VStack(spacing: 12) {
-                        Text("Video Published!")
+                        Text(studioProcessingHeadline)
                             .font(.system(size: 32, weight: .bold))
                             .foregroundColor(AppTheme.Colors.textPrimary)
                         
-                        Text("Your video is now live")
+                        Text(studioProcessingDetail)
                             .font(.system(size: 17, weight: .medium))
                             .foregroundColor(AppTheme.Colors.textSecondary)
+                            .multilineTextAlignment(.center)
+                            .contentTransition(.opacity)
                     }
                 }
                 .padding(.bottom, 48)
@@ -1479,6 +1543,8 @@ struct UploadView: View {
                             .shadow(color: AppTheme.Colors.primary.opacity(0.35), radius: 15, x: 0, y: 8)
                         }
                         .buttonStyle(.plain)
+                        .disabled(studioProcessingFailed)
+                        .opacity(studioProcessingFailed ? 0.45 : 1)
                     }
                     
                     // Go to Profile
@@ -1551,6 +1617,41 @@ struct UploadView: View {
                 Spacer()
             }
         }
+        .onAppear {
+            guard let videoId = uploadManager.uploadedVideo?.id else { return }
+            uploadManager.observeProcessingStatus(videoId: videoId) { status in
+                liveProcessingStatus = status
+            }
+        }
+        .onDisappear {
+            uploadManager.stopObservingProcessingStatus()
+        }
+    }
+
+    private var studioProcessingFailed: Bool {
+        liveProcessingStatus == "transcode_failed" || liveProcessingStatus == "failed"
+    }
+
+    private var studioProcessingHeadline: String {
+        switch liveProcessingStatus {
+        case "ready", "completed":
+            return "Your video is ready"
+        case "transcode_failed", "failed":
+            return "Processing failed"
+        default:
+            return "Video uploaded"
+        }
+    }
+
+    private var studioProcessingDetail: String {
+        switch liveProcessingStatus {
+        case "ready", "completed":
+            return "It's published and ready to watch."
+        case "transcode_failed", "failed":
+            return "The file uploaded, but transcoding failed. You can try the upload again."
+        default:
+            return "Your video is processing. This screen updates when it's ready."
+        }
     }
     
     private func uploadStageRow(title: String, isCompleted: Bool, isActive: Bool) -> some View {
@@ -1603,12 +1704,14 @@ struct UploadView: View {
                     // 🔥 Set Flicks mode before upload
                     uploadManager.isFlicksMode = (creationMode == .flicks)
                     Task {
-                        await uploadManager.uploadVideo()
-                        if uploadManager.uploadError == nil {
+                        switch await uploadManager.uploadVideo() {
+                        case .success:
                             withAnimation(.spring(response: 0.8, dampingFraction: 0.6)) {
                                 uploadStep = .completed
                             }
-                        } else {
+                        case .ignored:
+                            break
+                        case .cancelled, .failed:
                             withAnimation {
                                 uploadStep = .addDetails
                             }

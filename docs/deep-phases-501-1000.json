@@ -1,0 +1,2512 @@
+{
+ "generated": "2026-12-11",
+ "wave": 2,
+ "id_range": [
+  501,
+  1000
+ ],
+ "total": 500,
+ "note": "Wave 1 (1-500) is closed in deep-phases-500-status.json. This wave is not started.",
+ "phases": [
+  {
+   "id": 501,
+   "domain": "Live TV",
+   "title": "Audit every LiveTVChannel for ytimg or approved CDN logos"
+  },
+  {
+   "id": 502,
+   "domain": "Live TV",
+   "title": "Reject wikipedia and svg logoURL at LiveTVChannel init"
+  },
+  {
+   "id": 503,
+   "domain": "Live TV",
+   "title": "Require previewFallbackURL Apple bipbop on every channel"
+  },
+  {
+   "id": 504,
+   "domain": "Live TV",
+   "title": "Dedupe Pluto stream URL builder"
+  },
+  {
+   "id": 505,
+   "domain": "Live TV",
+   "title": "EPG now-playing window uses server time"
+  },
+  {
+   "id": 506,
+   "domain": "Live TV",
+   "title": "EPG gap filler uses channel description"
+  },
+  {
+   "id": 507,
+   "domain": "Live TV",
+   "title": "Guide grid virtualize hour columns"
+  },
+  {
+   "id": 508,
+   "domain": "Live TV",
+   "title": "Guide focus restore after category change"
+  },
+  {
+   "id": 509,
+   "domain": "Live TV",
+   "title": "Channel zap debounce 300ms"
+  },
+  {
+   "id": 510,
+   "domain": "Live TV",
+   "title": "Last channel button on remote"
+  },
+  {
+   "id": 511,
+   "domain": "Live TV",
+   "title": "Live badge hides when stream stalled"
+  },
+  {
+   "id": 512,
+   "domain": "Live TV",
+   "title": "Stall detector switches to preview fallback"
+  },
+  {
+   "id": 513,
+   "domain": "Live TV",
+   "title": "Viewer count refresh 30s not per frame"
+  },
+  {
+   "id": 514,
+   "domain": "Live TV",
+   "title": "Category chips use AppTheme only"
+  },
+  {
+   "id": 515,
+   "domain": "Live TV",
+   "title": "Favorites persist per user Firestore"
+  },
+  {
+   "id": 516,
+   "domain": "Live TV",
+   "title": "Recents cap 20 channels"
+  },
+  {
+   "id": 517,
+   "domain": "Live TV",
+   "title": "Parental pin gate for mature categories"
+  },
+  {
+   "id": 518,
+   "domain": "Live TV",
+   "title": "Closed captions passthrough HLS"
+  },
+  {
+   "id": 519,
+   "domain": "Live TV",
+   "title": "Audio track picker live streams"
+  },
+  {
+   "id": 520,
+   "domain": "Live TV",
+   "title": "Picture in picture live handoff"
+  },
+  {
+   "id": 521,
+   "domain": "Live TV",
+   "title": "Background audio policy respects silent switch"
+  },
+  {
+   "id": 522,
+   "domain": "Live TV",
+   "title": "Chromecast live session id"
+  },
+  {
+   "id": 523,
+   "domain": "Live TV",
+   "title": "AirPlay route picker on live player"
+  },
+  {
+   "id": 524,
+   "domain": "Live TV",
+   "title": "Error slate retry without leaving guide"
+  },
+  {
+   "id": 525,
+   "domain": "Live TV",
+   "title": "Offline guide shows last EPG cache"
+  },
+  {
+   "id": 526,
+   "domain": "Live TV",
+   "title": "Search channels by name debounced"
+  },
+  {
+   "id": 527,
+   "domain": "Live TV",
+   "title": "Empty channel search state copy"
+  },
+  {
+   "id": 528,
+   "domain": "Live TV",
+   "title": "Deep link mychannel://live/{id}"
+  },
+  {
+   "id": 529,
+   "domain": "Live TV",
+   "title": "Widget now-playing live channel"
+  },
+  {
+   "id": 530,
+   "domain": "Live TV",
+   "title": "Analytics live watch heartbeat 30s"
+  },
+  {
+   "id": 531,
+   "domain": "Live TV",
+   "title": "Release live player on guide dismiss"
+  },
+  {
+   "id": 532,
+   "domain": "Live TV",
+   "title": "drawingGroup on guide cells"
+  },
+  {
+   "id": 533,
+   "domain": "Live TV",
+   "title": "Reduce motion disables zap animation"
+  },
+  {
+   "id": 534,
+   "domain": "Live TV",
+   "title": "VoiceOver channel name plus now playing"
+  },
+  {
+   "id": 535,
+   "domain": "Live TV",
+   "title": "Dynamic type guide row height"
+  },
+  {
+   "id": 536,
+   "domain": "Live TV",
+   "title": "Landscape guide safe area"
+  },
+  {
+   "id": 537,
+   "domain": "Live TV",
+   "title": "iPad split guide plus player"
+  },
+  {
+   "id": 538,
+   "domain": "Live TV",
+   "title": "tvOS focus engine guide"
+  },
+  {
+   "id": 539,
+   "domain": "Live TV",
+   "title": "Android TV guide parity note"
+  },
+  {
+   "id": 540,
+   "domain": "Live TV",
+   "title": "Document live stream failure codes"
+  },
+  {
+   "id": 541,
+   "domain": "Studio",
+   "title": "Earnings cards use MoneyMath cents"
+  },
+  {
+   "id": 542,
+   "domain": "Studio",
+   "title": "Payout history amountCents column"
+  },
+  {
+   "id": 543,
+   "domain": "Studio",
+   "title": "Hold balance separate from available"
+  },
+  {
+   "id": 544,
+   "domain": "Studio",
+   "title": "Tax form status from KYC doc"
+  },
+  {
+   "id": 545,
+   "domain": "Studio",
+   "title": "Membership revenue series from Firestore"
+  },
+  {
+   "id": 546,
+   "domain": "Studio",
+   "title": "Super Thanks revenue series cents"
+  },
+  {
+   "id": 547,
+   "domain": "Studio",
+   "title": "Ad RPM display from server aggregate"
+  },
+  {
+   "id": 548,
+   "domain": "Studio",
+   "title": "Date range presets 7 28 90 365"
+  },
+  {
+   "id": 549,
+   "domain": "Studio",
+   "title": "Export CSV amounts in cents column"
+  },
+  {
+   "id": 550,
+   "domain": "Studio",
+   "title": "Video analytics table pagination 24"
+  },
+  {
+   "id": 551,
+   "domain": "Studio",
+   "title": "Realtime views sparkline throttle 5s"
+  },
+  {
+   "id": 552,
+   "domain": "Studio",
+   "title": "Comment moderation queue real listener"
+  },
+  {
+   "id": 553,
+   "domain": "Studio",
+   "title": "Held comments reason enum"
+  },
+  {
+   "id": 554,
+   "domain": "Studio",
+   "title": "Community post draft local save"
+  },
+  {
+   "id": 555,
+   "domain": "Studio",
+   "title": "Thumbnail picker rejects svg urls"
+  },
+  {
+   "id": 556,
+   "domain": "Studio",
+   "title": "End screen editor save conflict retry"
+  },
+  {
+   "id": 557,
+   "domain": "Studio",
+   "title": "Cards editor link validation"
+  },
+  {
+   "id": 558,
+   "domain": "Studio",
+   "title": "Playlist studio reorder batch write"
+  },
+  {
+   "id": 559,
+   "domain": "Studio",
+   "title": "Copyright claim list empty state"
+  },
+  {
+   "id": 560,
+   "domain": "Studio",
+   "title": "Strike appeal status enum"
+  },
+  {
+   "id": 561,
+   "domain": "Studio",
+   "title": "Channel trailer upload progress off main"
+  },
+  {
+   "id": 562,
+   "domain": "Studio",
+   "title": "Handle change cooldown display"
+  },
+  {
+   "id": 563,
+   "domain": "Studio",
+   "title": "Verification badge source of truth"
+  },
+  {
+   "id": 564,
+   "domain": "Studio",
+   "title": "Audience geography top 10 only"
+  },
+  {
+   "id": 565,
+   "domain": "Studio",
+   "title": "Traffic source enum matches iOS profile"
+  },
+  {
+   "id": 566,
+   "domain": "Studio",
+   "title": "Subscriber bell split from raw subs"
+  },
+  {
+   "id": 567,
+   "domain": "Studio",
+   "title": "Returning viewers definition documented"
+  },
+  {
+   "id": 568,
+   "domain": "Studio",
+   "title": "Impressions CTR uses rounded percent"
+  },
+  {
+   "id": 569,
+   "domain": "Studio",
+   "title": "Average view duration seconds integer"
+  },
+  {
+   "id": 570,
+   "domain": "Studio",
+   "title": "Studio nav reduce duplicate dashboards"
+  },
+  {
+   "id": 571,
+   "domain": "Studio",
+   "title": "OnePersonStudio gate unfinished stub types"
+  },
+  {
+   "id": 572,
+   "domain": "Studio",
+   "title": "Studio phase records view data source"
+  },
+  {
+   "id": 573,
+   "domain": "Studio",
+   "title": "Accessibility labels on earnings charts"
+  },
+  {
+   "id": 574,
+   "domain": "Studio",
+   "title": "Haptics on payout request"
+  },
+  {
+   "id": 575,
+   "domain": "Studio",
+   "title": "Spring on studio sheet present"
+  },
+  {
+   "id": 576,
+   "domain": "Studio",
+   "title": "Dark mode chart tokens AppTheme"
+  },
+  {
+   "id": 577,
+   "domain": "Studio",
+   "title": "iPad studio two column"
+  },
+  {
+   "id": 578,
+   "domain": "Studio",
+   "title": "Web studio money pages noindex check"
+  },
+  {
+   "id": 579,
+   "domain": "Studio",
+   "title": "Fail closed when earnings fetch errors"
+  },
+  {
+   "id": 580,
+   "domain": "Studio",
+   "title": "Studio loading skeleton"
+  },
+  {
+   "id": 581,
+   "domain": "Player",
+   "title": "Single playback session id asserted in tests"
+  },
+  {
+   "id": 582,
+   "domain": "Player",
+   "title": "endViewTracking on every close path"
+  },
+  {
+   "id": 583,
+   "domain": "Player",
+   "title": "Time observer removed in deinit"
+  },
+  {
+   "id": 584,
+   "domain": "Player",
+   "title": "Seek scrubber uses seconds not percent drift"
+  },
+  {
+   "id": 585,
+   "domain": "Player",
+   "title": "Resume position quantized to 1s"
+  },
+  {
+   "id": 586,
+   "domain": "Player",
+   "title": "Quality cap respects thermal state"
+  },
+  {
+   "id": 587,
+   "domain": "Player",
+   "title": "Buffering spinner after 400ms only"
+  },
+  {
+   "id": 588,
+   "domain": "Player",
+   "title": "Error chrome gated on isPlayerReady"
+  },
+  {
+   "id": 589,
+   "domain": "Player",
+   "title": "Retry HLS once then fallback"
+  },
+  {
+   "id": 590,
+   "domain": "Player",
+   "title": "Audio session category playback"
+  },
+  {
+   "id": 591,
+   "domain": "Player",
+   "title": "Interrupt resume after phone call"
+  },
+  {
+   "id": 592,
+   "domain": "Player",
+   "title": "Now playing info center update"
+  },
+  {
+   "id": 593,
+   "domain": "Player",
+   "title": "Remote command next previous"
+  },
+  {
+   "id": 594,
+   "domain": "Player",
+   "title": "Lock screen elapsed time"
+  },
+  {
+   "id": 595,
+   "domain": "Player",
+   "title": "Playback speed persistence"
+  },
+  {
+   "id": 596,
+   "domain": "Player",
+   "title": "Captions preference persistence"
+  },
+  {
+   "id": 597,
+   "domain": "Player",
+   "title": "Caption style contrast check"
+  },
+  {
+   "id": 598,
+   "domain": "Player",
+   "title": "Chapter markers from metadata"
+  },
+  {
+   "id": 599,
+   "domain": "Player",
+   "title": "End screen cards after 95 percent"
+  },
+  {
+   "id": 600,
+   "domain": "Player",
+   "title": "Autoplay next respects setting"
+  },
+  {
+   "id": 601,
+   "domain": "Player",
+   "title": "Mini player expand spring"
+  },
+  {
+   "id": 602,
+   "domain": "Player",
+   "title": "Mini player dismiss haptic light"
+  },
+  {
+   "id": 603,
+   "domain": "Player",
+   "title": "PiP restore state"
+  },
+  {
+   "id": 604,
+   "domain": "Player",
+   "title": "Background task assertion short"
+  },
+  {
+   "id": 605,
+   "domain": "Player",
+   "title": "Memory warning pauses prefetch"
+  },
+  {
+   "id": 606,
+   "domain": "Player",
+   "title": "Preload next item only"
+  },
+  {
+   "id": 607,
+   "domain": "Player",
+   "title": "Queue tests cover remove current"
+  },
+  {
+   "id": 608,
+   "domain": "Player",
+   "title": "Duplicate play same video no-ops"
+  },
+  {
+   "id": 609,
+   "domain": "Player",
+   "title": "Analytics watch time integer seconds"
+  },
+  {
+   "id": 610,
+   "domain": "Player",
+   "title": "Heartbeats stop when paused"
+  },
+  {
+   "id": 611,
+   "domain": "Player",
+   "title": "Muted autoplay home only"
+  },
+  {
+   "id": 612,
+   "domain": "Player",
+   "title": "Fullscreen safe area notch"
+  },
+  {
+   "id": 613,
+   "domain": "Player",
+   "title": "Rotate locks during ad"
+  },
+  {
+   "id": 614,
+   "domain": "Player",
+   "title": "Ad pod skip after policy seconds"
+  },
+  {
+   "id": 615,
+   "domain": "Player",
+   "title": "Player a11y rotor captions"
+  },
+  {
+   "id": 616,
+   "domain": "Comments",
+   "title": "Comment post idempotency key"
+  },
+  {
+   "id": 617,
+   "domain": "Comments",
+   "title": "Comment like count server increment"
+  },
+  {
+   "id": 618,
+   "domain": "Comments",
+   "title": "Reply thread pagination 20"
+  },
+  {
+   "id": 619,
+   "domain": "Comments",
+   "title": "Pin comment creator only"
+  },
+  {
+   "id": 620,
+   "domain": "Comments",
+   "title": "Heart comment creator only"
+  },
+  {
+   "id": 621,
+   "domain": "Comments",
+   "title": "Delete own comment soft delete"
+  },
+  {
+   "id": 622,
+   "domain": "Comments",
+   "title": "Report reasons enum shared"
+  },
+  {
+   "id": 623,
+   "domain": "Comments",
+   "title": "Block user hides existing comments"
+  },
+  {
+   "id": 624,
+   "domain": "Comments",
+   "title": "Linkify urls safely"
+  },
+  {
+   "id": 625,
+   "domain": "Comments",
+   "title": "Mention parse max 5"
+  },
+  {
+   "id": 626,
+   "domain": "Comments",
+   "title": "Timestamp comments tap seeks"
+  },
+  {
+   "id": 627,
+   "domain": "Comments",
+   "title": "Sort top vs newest persisted"
+  },
+  {
+   "id": 628,
+   "domain": "Comments",
+   "title": "Empty comments state"
+  },
+  {
+   "id": 629,
+   "domain": "Comments",
+   "title": "Failed post rollback optimistic"
+  },
+  {
+   "id": 630,
+   "domain": "Comments",
+   "title": "Character limit 1000"
+  },
+  {
+   "id": 631,
+   "domain": "Comments",
+   "title": "Rate limit client hint"
+  },
+  {
+   "id": 632,
+   "domain": "Comments",
+   "title": "Moderation held badge"
+  },
+  {
+   "id": 633,
+   "domain": "Comments",
+   "title": "Creator heart animation reduce motion"
+  },
+  {
+   "id": 634,
+   "domain": "Comments",
+   "title": "Dynamic type comment body"
+  },
+  {
+   "id": 635,
+   "domain": "Comments",
+   "title": "VoiceOver reply count"
+  },
+  {
+   "id": 636,
+   "domain": "Comments",
+   "title": "iPad comment sheet width"
+  },
+  {
+   "id": 637,
+   "domain": "Comments",
+   "title": "Web comments same enum"
+  },
+  {
+   "id": 638,
+   "domain": "Comments",
+   "title": "Profanity filter fail open log"
+  },
+  {
+   "id": 639,
+   "domain": "Comments",
+   "title": "Image comments rejected"
+  },
+  {
+   "id": 640,
+   "domain": "Comments",
+   "title": "Edit window 5 minutes"
+  },
+  {
+   "id": 641,
+   "domain": "Comments",
+   "title": "Edited label"
+  },
+  {
+   "id": 642,
+   "domain": "Comments",
+   "title": "Comment translation off by default"
+  },
+  {
+   "id": 643,
+   "domain": "Comments",
+   "title": "Firestore rules comment owner write"
+  },
+  {
+   "id": 644,
+   "domain": "Comments",
+   "title": "Index videoId plus createdAt"
+  },
+  {
+   "id": 645,
+   "domain": "Comments",
+   "title": "Listener removed on disappear"
+  },
+  {
+   "id": 646,
+   "domain": "Comments",
+   "title": "Spam duplicate body 10s"
+  },
+  {
+   "id": 647,
+   "domain": "Search",
+   "title": "Debounce query 250ms"
+  },
+  {
+   "id": 648,
+   "domain": "Search",
+   "title": "Cancel in flight on new query"
+  },
+  {
+   "id": 649,
+   "domain": "Search",
+   "title": "Recent searches cap 10"
+  },
+  {
+   "id": 650,
+   "domain": "Search",
+   "title": "Clear recent haptic"
+  },
+  {
+   "id": 651,
+   "domain": "Search",
+   "title": "Empty query shows recent"
+  },
+  {
+   "id": 652,
+   "domain": "Search",
+   "title": "No results copy"
+  },
+  {
+   "id": 653,
+   "domain": "Search",
+   "title": "Typo tolerance documented"
+  },
+  {
+   "id": 654,
+   "domain": "Search",
+   "title": "Filter chips videos live movies"
+  },
+  {
+   "id": 655,
+   "domain": "Search",
+   "title": "Results pagination 24"
+  },
+  {
+   "id": 656,
+   "domain": "Search",
+   "title": "Thumbnail urls approved CDN only"
+  },
+  {
+   "id": 657,
+   "domain": "Search",
+   "title": "Channel results subscriber count animated"
+  },
+  {
+   "id": 658,
+   "domain": "Search",
+   "title": "Voice search permission copy"
+  },
+  {
+   "id": 659,
+   "domain": "Search",
+   "title": "Search history private mode skip"
+  },
+  {
+   "id": 660,
+   "domain": "Search",
+   "title": "Highlight match safe string"
+  },
+  {
+   "id": 661,
+   "domain": "Search",
+   "title": "Deep link search query"
+  },
+  {
+   "id": 662,
+   "domain": "Search",
+   "title": "Analytics search submit"
+  },
+  {
+   "id": 663,
+   "domain": "Search",
+   "title": "Zero result query log sample"
+  },
+  {
+   "id": 664,
+   "domain": "Search",
+   "title": "Safe search default on"
+  },
+  {
+   "id": 665,
+   "domain": "Search",
+   "title": "Block list applied to results"
+  },
+  {
+   "id": 666,
+   "domain": "Search",
+   "title": "iPad results grid"
+  },
+  {
+   "id": 667,
+   "domain": "Search",
+   "title": "Dynamic type result title 2 lines"
+  },
+  {
+   "id": 668,
+   "domain": "Search",
+   "title": "Reduce motion no result shimmer"
+  },
+  {
+   "id": 669,
+   "domain": "Search",
+   "title": "Error retry preserves query"
+  },
+  {
+   "id": 670,
+   "domain": "Search",
+   "title": "Offline cached recent only"
+  },
+  {
+   "id": 671,
+   "domain": "Search",
+   "title": "Web search parity filters"
+  },
+  {
+   "id": 672,
+   "domain": "Notifications",
+   "title": "Permission primer before system prompt"
+  },
+  {
+   "id": 673,
+   "domain": "Notifications",
+   "title": "Denied state settings deep link"
+  },
+  {
+   "id": 674,
+   "domain": "Notifications",
+   "title": "Token refresh on login"
+  },
+  {
+   "id": 675,
+   "domain": "Notifications",
+   "title": "Token delete on logout"
+  },
+  {
+   "id": 676,
+   "domain": "Notifications",
+   "title": "Topic subscribe after opt in"
+  },
+  {
+   "id": 677,
+   "domain": "Notifications",
+   "title": "Quiet hours local schedule"
+  },
+  {
+   "id": 678,
+   "domain": "Notifications",
+   "title": "Push payload videoId validated"
+  },
+  {
+   "id": 679,
+   "domain": "Notifications",
+   "title": "Tap routes existing player"
+  },
+  {
+   "id": 680,
+   "domain": "Notifications",
+   "title": "Badge count server source"
+  },
+  {
+   "id": 681,
+   "domain": "Notifications",
+   "title": "In app banner queue one"
+  },
+  {
+   "id": 682,
+   "domain": "Notifications",
+   "title": "Like notification grouping"
+  },
+  {
+   "id": 683,
+   "domain": "Notifications",
+   "title": "Comment reply grouping"
+  },
+  {
+   "id": 684,
+   "domain": "Notifications",
+   "title": "Live started opt in per channel"
+  },
+  {
+   "id": 685,
+   "domain": "Notifications",
+   "title": "Membership announcement type"
+  },
+  {
+   "id": 686,
+   "domain": "Notifications",
+   "title": "Payout sent type cents in payload"
+  },
+  {
+   "id": 687,
+   "domain": "Notifications",
+   "title": "Unsubscribe all"
+  },
+  {
+   "id": 688,
+   "domain": "Notifications",
+   "title": "Notification settings persistence"
+  },
+  {
+   "id": 689,
+   "domain": "Notifications",
+   "title": "Test push debug gated"
+  },
+  {
+   "id": 690,
+   "domain": "Notifications",
+   "title": "APNs environment debug vs release"
+  },
+  {
+   "id": 691,
+   "domain": "Notifications",
+   "title": "Collapse key per video"
+  },
+  {
+   "id": 692,
+   "domain": "Notifications",
+   "title": "Rich image approved CDN"
+  },
+  {
+   "id": 693,
+   "domain": "Notifications",
+   "title": "Accessibility announcement banner"
+  },
+  {
+   "id": 694,
+   "domain": "Notifications",
+   "title": "Reduce motion banner"
+  },
+  {
+   "id": 695,
+   "domain": "Notifications",
+   "title": "iPad banner width"
+  },
+  {
+   "id": 696,
+   "domain": "Notifications",
+   "title": "Web push explicitly unsupported doc"
+  },
+  {
+   "id": 697,
+   "domain": "Auth",
+   "title": "Session restore timeout 8s"
+  },
+  {
+   "id": 698,
+   "domain": "Auth",
+   "title": "Keychain token not UserDefaults"
+  },
+  {
+   "id": 699,
+   "domain": "Auth",
+   "title": "Logout clears player and listeners"
+  },
+  {
+   "id": 700,
+   "domain": "Auth",
+   "title": "Logout clears DI user scope"
+  },
+  {
+   "id": 701,
+   "domain": "Auth",
+   "title": "Reauth before payout"
+  },
+  {
+   "id": 702,
+   "domain": "Auth",
+   "title": "Reauth before delete account"
+  },
+  {
+   "id": 703,
+   "domain": "Auth",
+   "title": "Email verify gate for wager"
+  },
+  {
+   "id": 704,
+   "domain": "Auth",
+   "title": "Phone verify optional copy"
+  },
+  {
+   "id": 705,
+   "domain": "Auth",
+   "title": "Apple sign in nonce"
+  },
+  {
+   "id": 706,
+   "domain": "Auth",
+   "title": "Google sign in cancel is not an error"
+  },
+  {
+   "id": 707,
+   "domain": "Auth",
+   "title": "Account link collision message"
+  },
+  {
+   "id": 708,
+   "domain": "Auth",
+   "title": "Password reset no user enumeration"
+  },
+  {
+   "id": 709,
+   "domain": "Auth",
+   "title": "Session expired sheet one at a time"
+  },
+  {
+   "id": 710,
+   "domain": "Auth",
+   "title": "Background token refresh"
+  },
+  {
+   "id": 711,
+   "domain": "Auth",
+   "title": "Clock skew message"
+  },
+  {
+   "id": 712,
+   "domain": "Auth",
+   "title": "Biometric unlock optional"
+  },
+  {
+   "id": 713,
+   "domain": "Auth",
+   "title": "Failed login backoff client"
+  },
+  {
+   "id": 714,
+   "domain": "Auth",
+   "title": "Auth state listener single"
+  },
+  {
+   "id": 715,
+   "domain": "Auth",
+   "title": "Preview auth bypass debug only"
+  },
+  {
+   "id": 716,
+   "domain": "Auth",
+   "title": "App Review demo account documented"
+  },
+  {
+   "id": 717,
+   "domain": "Auth",
+   "title": "Delete account request function"
+  },
+  {
+   "id": 718,
+   "domain": "Auth",
+   "title": "Export data request function"
+  },
+  {
+   "id": 719,
+   "domain": "Auth",
+   "title": "Terms accept blocks home until set"
+  },
+  {
+   "id": 720,
+   "domain": "Auth",
+   "title": "Age gate DOB not stored raw"
+  },
+  {
+   "id": 721,
+   "domain": "Auth",
+   "title": "Region header not client spoofable doc"
+  },
+  {
+   "id": 722,
+   "domain": "Profile",
+   "title": "Header stats AnimatedStatItem"
+  },
+  {
+   "id": 723,
+   "domain": "Profile",
+   "title": "Subscriber count server field"
+  },
+  {
+   "id": 724,
+   "domain": "Profile",
+   "title": "Tabs lazy load"
+  },
+  {
+   "id": 725,
+   "domain": "Profile",
+   "title": "Videos grid pagination 24"
+  },
+  {
+   "id": 726,
+   "domain": "Profile",
+   "title": "Shorts grid separate query"
+  },
+  {
+   "id": 727,
+   "domain": "Profile",
+   "title": "Playlists real Firestore"
+  },
+  {
+   "id": 728,
+   "domain": "Profile",
+   "title": "About links validated https"
+  },
+  {
+   "id": 729,
+   "domain": "Profile",
+   "title": "Social links max 5"
+  },
+  {
+   "id": 730,
+   "domain": "Profile",
+   "title": "Banner image CDN only"
+  },
+  {
+   "id": 731,
+   "domain": "Profile",
+   "title": "Avatar image CDN only"
+  },
+  {
+   "id": 732,
+   "domain": "Profile",
+   "title": "Edit profile save conflict"
+  },
+  {
+   "id": 733,
+   "domain": "Profile",
+   "title": "Handle uniqueness callable"
+  },
+  {
+   "id": 734,
+   "domain": "Profile",
+   "title": "Blocked users list"
+  },
+  {
+   "id": 735,
+   "domain": "Profile",
+   "title": "Muted channels list"
+  },
+  {
+   "id": 736,
+   "domain": "Profile",
+   "title": "Privacy likes private toggle"
+  },
+  {
+   "id": 737,
+   "domain": "Profile",
+   "title": "Privacy subscriptions private toggle"
+  },
+  {
+   "id": 738,
+   "domain": "Profile",
+   "title": "Data saver toggle wired"
+  },
+  {
+   "id": 739,
+   "domain": "Profile",
+   "title": "Autoplay toggle wired to player"
+  },
+  {
+   "id": 740,
+   "domain": "Profile",
+   "title": "Restricted mode toggle"
+  },
+  {
+   "id": 741,
+   "domain": "Profile",
+   "title": "Language preference"
+  },
+  {
+   "id": 742,
+   "domain": "Profile",
+   "title": "Caption language preference"
+  },
+  {
+   "id": 743,
+   "domain": "Profile",
+   "title": "Theme follows system"
+  },
+  {
+   "id": 744,
+   "domain": "Profile",
+   "title": "Download quality default"
+  },
+  {
+   "id": 745,
+   "domain": "Profile",
+   "title": "Clear cache confirm haptic warning"
+  },
+  {
+   "id": 746,
+   "domain": "Profile",
+   "title": "Sign out confirm"
+  },
+  {
+   "id": 747,
+   "domain": "Profile",
+   "title": "Version label build number"
+  },
+  {
+   "id": 748,
+   "domain": "Profile",
+   "title": "Licenses screen"
+  },
+  {
+   "id": 749,
+   "domain": "Profile",
+   "title": "Support mailto"
+  },
+  {
+   "id": 750,
+   "domain": "Profile",
+   "title": "Community guidelines link"
+  },
+  {
+   "id": 751,
+   "domain": "Profile",
+   "title": "Profile share link"
+  },
+  {
+   "id": 752,
+   "domain": "Library",
+   "title": "Watch later add idempotent"
+  },
+  {
+   "id": 753,
+   "domain": "Library",
+   "title": "Watch later remove optimistic rollback"
+  },
+  {
+   "id": 754,
+   "domain": "Library",
+   "title": "History clear confirm"
+  },
+  {
+   "id": 755,
+   "domain": "Library",
+   "title": "History pause toggle"
+  },
+  {
+   "id": 756,
+   "domain": "Library",
+   "title": "History item progress percent"
+  },
+  {
+   "id": 757,
+   "domain": "Library",
+   "title": "Continue watching cap 20"
+  },
+  {
+   "id": 758,
+   "domain": "Library",
+   "title": "Playlist create name limit"
+  },
+  {
+   "id": 759,
+   "domain": "Library",
+   "title": "Playlist add duplicate no-op"
+  },
+  {
+   "id": 760,
+   "domain": "Library",
+   "title": "Playlist collaborative flag server"
+  },
+  {
+   "id": 761,
+   "domain": "Library",
+   "title": "Liked videos query"
+  },
+  {
+   "id": 762,
+   "domain": "Library",
+   "title": "Downloads tab progress off main decode"
+  },
+  {
+   "id": 763,
+   "domain": "Library",
+   "title": "Download retry backoff"
+  },
+  {
+   "id": 764,
+   "domain": "Library",
+   "title": "Download cellular policy"
+  },
+  {
+   "id": 765,
+   "domain": "Library",
+   "title": "Storage quota warning"
+  },
+  {
+   "id": 766,
+   "domain": "Library",
+   "title": "Remove download frees disk"
+  },
+  {
+   "id": 767,
+   "domain": "Library",
+   "title": "Library empty states per tab"
+  },
+  {
+   "id": 768,
+   "domain": "Library",
+   "title": "Sort recent added"
+  },
+  {
+   "id": 769,
+   "domain": "Library",
+   "title": "Pull to refresh haptic"
+  },
+  {
+   "id": 770,
+   "domain": "Library",
+   "title": "iPad library sidebar"
+  },
+  {
+   "id": 771,
+   "domain": "Library",
+   "title": "Deep link playlist id"
+  },
+  {
+   "id": 772,
+   "domain": "Library",
+   "title": "Share playlist link"
+  },
+  {
+   "id": 773,
+   "domain": "Library",
+   "title": "Unavailable video row"
+  },
+  {
+   "id": 774,
+   "domain": "Library",
+   "title": "Private video hidden from others"
+  },
+  {
+   "id": 775,
+   "domain": "Library",
+   "title": "Sync library on login"
+  },
+  {
+   "id": 776,
+   "domain": "Library",
+   "title": "Listener cleanup library"
+  },
+  {
+   "id": 777,
+   "domain": "Stories",
+   "title": "Story progress pauses reduce motion"
+  },
+  {
+   "id": 778,
+   "domain": "Stories",
+   "title": "Tap zones 44pt"
+  },
+  {
+   "id": 779,
+   "domain": "Stories",
+   "title": "Swipe down dismiss spring"
+  },
+  {
+   "id": 780,
+   "domain": "Stories",
+   "title": "Reply sheet keyboard avoid"
+  },
+  {
+   "id": 781,
+   "domain": "Stories",
+   "title": "Viewers list creator only"
+  },
+  {
+   "id": 782,
+   "domain": "Stories",
+   "title": "Story expiry 24h server"
+  },
+  {
+   "id": 783,
+   "domain": "Stories",
+   "title": "Music sticker license flag"
+  },
+  {
+   "id": 784,
+   "domain": "Stories",
+   "title": "Text sticker contrast"
+  },
+  {
+   "id": 785,
+   "domain": "Stories",
+   "title": "Close friends audience enum"
+  },
+  {
+   "id": 786,
+   "domain": "Stories",
+   "title": "Highlight cover CDN"
+  },
+  {
+   "id": 787,
+   "domain": "Stories",
+   "title": "Failed story retry"
+  },
+  {
+   "id": 788,
+   "domain": "Stories",
+   "title": "Memory release on pager pop"
+  },
+  {
+   "id": 789,
+   "domain": "Stories",
+   "title": "Prefetch next story image"
+  },
+  {
+   "id": 790,
+   "domain": "Stories",
+   "title": "Analytics story complete"
+  },
+  {
+   "id": 791,
+   "domain": "Stories",
+   "title": "Block hides stories"
+  },
+  {
+   "id": 792,
+   "domain": "Stories",
+   "title": "Report story reasons"
+  },
+  {
+   "id": 793,
+   "domain": "Stories",
+   "title": "Deep link story id"
+  },
+  {
+   "id": 794,
+   "domain": "Stories",
+   "title": "iPad story max width"
+  },
+  {
+   "id": 795,
+   "domain": "Stories",
+   "title": "VoiceOver story progress"
+  },
+  {
+   "id": 796,
+   "domain": "Stories",
+   "title": "Story upload retry preserves draft"
+  },
+  {
+   "id": 797,
+   "domain": "Messaging",
+   "title": "Thread list pagination"
+  },
+  {
+   "id": 798,
+   "domain": "Messaging",
+   "title": "Unread badge server"
+  },
+  {
+   "id": 799,
+   "domain": "Messaging",
+   "title": "Send idempotency"
+  },
+  {
+   "id": 800,
+   "domain": "Messaging",
+   "title": "Image attach CDN upload"
+  },
+  {
+   "id": 801,
+   "domain": "Messaging",
+   "title": "Block prevents send"
+  },
+  {
+   "id": 802,
+   "domain": "Messaging",
+   "title": "Report conversation"
+  },
+  {
+   "id": 803,
+   "domain": "Messaging",
+   "title": "Typing indicator throttle"
+  },
+  {
+   "id": 804,
+   "domain": "Messaging",
+   "title": "Read receipt setting"
+  },
+  {
+   "id": 805,
+   "domain": "Messaging",
+   "title": "Push collapse per thread"
+  },
+  {
+   "id": 806,
+   "domain": "Messaging",
+   "title": "Message request inbox"
+  },
+  {
+   "id": 807,
+   "domain": "Messaging",
+   "title": "Accept request"
+  },
+  {
+   "id": 808,
+   "domain": "Messaging",
+   "title": "Delete thread local plus server"
+  },
+  {
+   "id": 809,
+   "domain": "Messaging",
+   "title": "Link previews https only"
+  },
+  {
+   "id": 810,
+   "domain": "Messaging",
+   "title": "Max length 2000"
+  },
+  {
+   "id": 811,
+   "domain": "Messaging",
+   "title": "Failed send retry"
+  },
+  {
+   "id": 812,
+   "domain": "Messaging",
+   "title": "Scroll to bottom on send"
+  },
+  {
+   "id": 813,
+   "domain": "Messaging",
+   "title": "Keyboard dodge"
+  },
+  {
+   "id": 814,
+   "domain": "Messaging",
+   "title": "Dynamic type bubbles"
+  },
+  {
+   "id": 815,
+   "domain": "Messaging",
+   "title": "VoiceOver message author"
+  },
+  {
+   "id": 816,
+   "domain": "Messaging",
+   "title": "Empty inbox state"
+  },
+  {
+   "id": 817,
+   "domain": "Messaging",
+   "title": "Logout tears down message listeners"
+  },
+  {
+   "id": 818,
+   "domain": "Messaging",
+   "title": "Spam rate limit hint"
+  },
+  {
+   "id": 819,
+   "domain": "Messaging",
+   "title": "Group chat out of scope banner"
+  },
+  {
+   "id": 820,
+   "domain": "Messaging",
+   "title": "Share video into DM deep link"
+  },
+  {
+   "id": 821,
+   "domain": "Messaging",
+   "title": "Encryption status copy honest"
+  },
+  {
+   "id": 822,
+   "domain": "Moderation",
+   "title": "Report target types enum"
+  },
+  {
+   "id": 823,
+   "domain": "Moderation",
+   "title": "Report rate limit"
+  },
+  {
+   "id": 824,
+   "domain": "Moderation",
+   "title": "Admin queue status enum"
+  },
+  {
+   "id": 825,
+   "domain": "Moderation",
+   "title": "Strike ladder documented"
+  },
+  {
+   "id": 826,
+   "domain": "Moderation",
+   "title": "Appeal window days"
+  },
+  {
+   "id": 827,
+   "domain": "Moderation",
+   "title": "Shadow hide vs remove"
+  },
+  {
+   "id": 828,
+   "domain": "Moderation",
+   "title": "CSAM report path stores no media"
+  },
+  {
+   "id": 829,
+   "domain": "Moderation",
+   "title": "Hate speech category"
+  },
+  {
+   "id": 830,
+   "domain": "Moderation",
+   "title": "Spam category"
+  },
+  {
+   "id": 831,
+   "domain": "Moderation",
+   "title": "Impersonation category"
+  },
+  {
+   "id": 832,
+   "domain": "Moderation",
+   "title": "Copyright category separate"
+  },
+  {
+   "id": 833,
+   "domain": "Moderation",
+   "title": "Self harm resources without methods"
+  },
+  {
+   "id": 834,
+   "domain": "Moderation",
+   "title": "Moderator action audit log"
+  },
+  {
+   "id": 835,
+   "domain": "Moderation",
+   "title": "User sees report received"
+  },
+  {
+   "id": 836,
+   "domain": "Moderation",
+   "title": "Duplicate report idempotent"
+  },
+  {
+   "id": 837,
+   "domain": "Moderation",
+   "title": "Block plus report option"
+  },
+  {
+   "id": 838,
+   "domain": "Moderation",
+   "title": "Keyword filter creator list"
+  },
+  {
+   "id": 839,
+   "domain": "Moderation",
+   "title": "Held for review creator tools"
+  },
+  {
+   "id": 840,
+   "domain": "Moderation",
+   "title": "Auto hide links new channels"
+  },
+  {
+   "id": 841,
+   "domain": "Moderation",
+   "title": "Trusted flag reduces friction"
+  },
+  {
+   "id": 842,
+   "domain": "Moderation",
+   "title": "Appeal decision notification"
+  },
+  {
+   "id": 843,
+   "domain": "Moderation",
+   "title": "Ban evading signal doc"
+  },
+  {
+   "id": 844,
+   "domain": "Moderation",
+   "title": "Geo legal removal flag"
+  },
+  {
+   "id": 845,
+   "domain": "Moderation",
+   "title": "Transparency report counters"
+  },
+  {
+   "id": 846,
+   "domain": "Moderation",
+   "title": "Moderation actions server only"
+  },
+  {
+   "id": 847,
+   "domain": "Accessibility",
+   "title": "Minimum hit target 44 audit player controls"
+  },
+  {
+   "id": 848,
+   "domain": "Accessibility",
+   "title": "Minimum hit target 44 audit tabs"
+  },
+  {
+   "id": 849,
+   "domain": "Accessibility",
+   "title": "Dynamic type home titles"
+  },
+  {
+   "id": 850,
+   "domain": "Accessibility",
+   "title": "Dynamic type comments"
+  },
+  {
+   "id": 851,
+   "domain": "Accessibility",
+   "title": "Dynamic type studio stats"
+  },
+  {
+   "id": 852,
+   "domain": "Accessibility",
+   "title": "Reduce motion home"
+  },
+  {
+   "id": 853,
+   "domain": "Accessibility",
+   "title": "Reduce motion flicks"
+  },
+  {
+   "id": 854,
+   "domain": "Accessibility",
+   "title": "Reduce motion live guide"
+  },
+  {
+   "id": 855,
+   "domain": "Accessibility",
+   "title": "VoiceOver home video cell"
+  },
+  {
+   "id": 856,
+   "domain": "Accessibility",
+   "title": "VoiceOver flicks actions"
+  },
+  {
+   "id": 857,
+   "domain": "Accessibility",
+   "title": "VoiceOver player scrubber value"
+  },
+  {
+   "id": 858,
+   "domain": "Accessibility",
+   "title": "VoiceOver live channel cell"
+  },
+  {
+   "id": 859,
+   "domain": "Accessibility",
+   "title": "Bold text layout wrap"
+  },
+  {
+   "id": 860,
+   "domain": "Accessibility",
+   "title": "Increase contrast borders"
+  },
+  {
+   "id": 861,
+   "domain": "Accessibility",
+   "title": "Differentiate without color live badge"
+  },
+  {
+   "id": 862,
+   "domain": "Accessibility",
+   "title": "Switch control primary actions"
+  },
+  {
+   "id": 863,
+   "domain": "Accessibility",
+   "title": "Captions button discoverable"
+  },
+  {
+   "id": 864,
+   "domain": "Accessibility",
+   "title": "Transcript sheet video"
+  },
+  {
+   "id": 865,
+   "domain": "Accessibility",
+   "title": "Haptics respect system setting"
+  },
+  {
+   "id": 866,
+   "domain": "Accessibility",
+   "title": "Motion helper central AppTheme"
+  },
+  {
+   "id": 867,
+   "domain": "Accessibility",
+   "title": "Accessibility identifiers for UI tests"
+  },
+  {
+   "id": 868,
+   "domain": "Accessibility",
+   "title": "Rotor actions like subscribe"
+  },
+  {
+   "id": 869,
+   "domain": "Accessibility",
+   "title": "Modal focus trap sheets"
+  },
+  {
+   "id": 870,
+   "domain": "Accessibility",
+   "title": "Escape dismiss iPad"
+  },
+  {
+   "id": 871,
+   "domain": "Accessibility",
+   "title": "Label icon-only buttons"
+  },
+  {
+   "id": 872,
+   "domain": "Accessibility",
+   "title": "Error text not color only"
+  },
+  {
+   "id": 873,
+   "domain": "Accessibility",
+   "title": "Form errors announced"
+  },
+  {
+   "id": 874,
+   "domain": "Accessibility",
+   "title": "Loading announced"
+  },
+  {
+   "id": 875,
+   "domain": "Accessibility",
+   "title": "Chart data table alternative"
+  },
+  {
+   "id": 876,
+   "domain": "Accessibility",
+   "title": "Language of parts for names"
+  },
+  {
+   "id": 877,
+   "domain": "StoreKit",
+   "title": "Product ids single source"
+  },
+  {
+   "id": 878,
+   "domain": "StoreKit",
+   "title": "Purchase pending state"
+  },
+  {
+   "id": 879,
+   "domain": "StoreKit",
+   "title": "Restore purchases button"
+  },
+  {
+   "id": 880,
+   "domain": "StoreKit",
+   "title": "Transaction finish always"
+  },
+  {
+   "id": 881,
+   "domain": "StoreKit",
+   "title": "Receipt verify server"
+  },
+  {
+   "id": 882,
+   "domain": "StoreKit",
+   "title": "Membership entitlement listener"
+  },
+  {
+   "id": 883,
+   "domain": "StoreKit",
+   "title": "Entitlement expiry grace"
+  },
+  {
+   "id": 884,
+   "domain": "StoreKit",
+   "title": "Price display locale"
+  },
+  {
+   "id": 885,
+   "domain": "StoreKit",
+   "title": "Family sharing policy doc"
+  },
+  {
+   "id": 886,
+   "domain": "StoreKit",
+   "title": "Refund revoke entitlement"
+  },
+  {
+   "id": 887,
+   "domain": "StoreKit",
+   "title": "Offer codes sheet"
+  },
+  {
+   "id": 888,
+   "domain": "StoreKit",
+   "title": "Manage subscription deep link"
+  },
+  {
+   "id": 889,
+   "domain": "StoreKit",
+   "title": "Paywall benefits honest"
+  },
+  {
+   "id": 890,
+   "domain": "StoreKit",
+   "title": "Creator membership tiers cents"
+  },
+  {
+   "id": 891,
+   "domain": "StoreKit",
+   "title": "Join button idempotent"
+  },
+  {
+   "id": 892,
+   "domain": "StoreKit",
+   "title": "Cancel copy points to App Store"
+  },
+  {
+   "id": 893,
+   "domain": "StoreKit",
+   "title": "Billing retry banner"
+  },
+  {
+   "id": 894,
+   "domain": "StoreKit",
+   "title": "Sandbox tester note"
+  },
+  {
+   "id": 895,
+   "domain": "StoreKit",
+   "title": "Ask to buy handling"
+  },
+  {
+   "id": 896,
+   "domain": "StoreKit",
+   "title": "Unfinished transactions on launch"
+  },
+  {
+   "id": 897,
+   "domain": "StoreKit",
+   "title": "Analytics purchase success"
+  },
+  {
+   "id": 898,
+   "domain": "StoreKit",
+   "title": "Analytics purchase cancel"
+  },
+  {
+   "id": 899,
+   "domain": "StoreKit",
+   "title": "No client price authority for payout"
+  },
+  {
+   "id": 900,
+   "domain": "StoreKit",
+   "title": "Gift membership flagged out of scope"
+  },
+  {
+   "id": 901,
+   "domain": "StoreKit",
+   "title": "Web membership Stripe separate doc"
+  },
+  {
+   "id": 902,
+   "domain": "Images",
+   "title": "Image pipeline rejects svg"
+  },
+  {
+   "id": 903,
+   "domain": "Images",
+   "title": "Image pipeline rejects wikipedia"
+  },
+  {
+   "id": 904,
+   "domain": "Images",
+   "title": "Cache key includes width bucket"
+  },
+  {
+   "id": 905,
+   "domain": "Images",
+   "title": "Downsample before display"
+  },
+  {
+   "id": 906,
+   "domain": "Images",
+   "title": "Cancel request on cell reuse"
+  },
+  {
+   "id": 907,
+   "domain": "Images",
+   "title": "Placeholder uses AppTheme"
+  },
+  {
+   "id": 908,
+   "domain": "Images",
+   "title": "Failure placeholder not blank"
+  },
+  {
+   "id": 909,
+   "domain": "Images",
+   "title": "Prefetch next screen images"
+  },
+  {
+   "id": 910,
+   "domain": "Images",
+   "title": "Memory cache cap"
+  },
+  {
+   "id": 911,
+   "domain": "Images",
+   "title": "Disk cache purge on warning"
+  },
+  {
+   "id": 912,
+   "domain": "Images",
+   "title": "Avatar circular clip"
+  },
+  {
+   "id": 913,
+   "domain": "Images",
+   "title": "Banner aspect crop"
+  },
+  {
+   "id": 914,
+   "domain": "Images",
+   "title": "Thumbnail 16:9"
+  },
+  {
+   "id": 915,
+   "domain": "Images",
+   "title": "No main thread image decode"
+  },
+  {
+   "id": 916,
+   "domain": "Images",
+   "title": "Progressive jpeg accepted"
+  },
+  {
+   "id": 917,
+   "domain": "Images",
+   "title": "WebP decode path"
+  },
+  {
+   "id": 918,
+   "domain": "Images",
+   "title": "GIF only in stories"
+  },
+  {
+   "id": 919,
+   "domain": "Images",
+   "title": "Remote image host allowlist"
+  },
+  {
+   "id": 920,
+   "domain": "Images",
+   "title": "Log blocked host once"
+  },
+  {
+   "id": 921,
+   "domain": "Images",
+   "title": "Tests for host allowlist"
+  },
+  {
+   "id": 922,
+   "domain": "Rules",
+   "title": "Firestore rules comment owner"
+  },
+  {
+   "id": 923,
+   "domain": "Rules",
+   "title": "Rules wallet client write denied"
+  },
+  {
+   "id": 924,
+   "domain": "Rules",
+   "title": "Rules escrow client write denied"
+  },
+  {
+   "id": 925,
+   "domain": "Rules",
+   "title": "Rules kyc private fields denied"
+  },
+  {
+   "id": 926,
+   "domain": "Rules",
+   "title": "Rules video owner update field allowlist"
+  },
+  {
+   "id": 927,
+   "domain": "Rules",
+   "title": "Rules like increment only"
+  },
+  {
+   "id": 928,
+   "domain": "Rules",
+   "title": "Rules report create requires auth"
+  },
+  {
+   "id": 929,
+   "domain": "Rules",
+   "title": "Rules admin custom claim"
+  },
+  {
+   "id": 930,
+   "domain": "Rules",
+   "title": "Rules tests emulator script"
+  },
+  {
+   "id": 931,
+   "domain": "Rules",
+   "title": "Index videos createdAt"
+  },
+  {
+   "id": 932,
+   "domain": "Rules",
+   "title": "Index comments video createdAt"
+  },
+  {
+   "id": 933,
+   "domain": "Rules",
+   "title": "Index notifications user createdAt"
+  },
+  {
+   "id": 934,
+   "domain": "Rules",
+   "title": "Index live channels category"
+  },
+  {
+   "id": 935,
+   "domain": "Rules",
+   "title": "Index subscriptions user"
+  },
+  {
+   "id": 936,
+   "domain": "Rules",
+   "title": "Index history user updated"
+  },
+  {
+   "id": 937,
+   "domain": "Rules",
+   "title": "TTL stories expireAt"
+  },
+  {
+   "id": 938,
+   "domain": "Rules",
+   "title": "Backup policy documented"
+  },
+  {
+   "id": 939,
+   "domain": "Rules",
+   "title": "Point in time recovery note"
+  },
+  {
+   "id": 940,
+   "domain": "Rules",
+   "title": "Single Firestore region"
+  },
+  {
+   "id": 941,
+   "domain": "Rules",
+   "title": "Rules review checklist"
+  },
+  {
+   "id": 942,
+   "domain": "Observability",
+   "title": "Crash free session metric name"
+  },
+  {
+   "id": 943,
+   "domain": "Observability",
+   "title": "Non fatal player error"
+  },
+  {
+   "id": 944,
+   "domain": "Observability",
+   "title": "Non fatal purchase error"
+  },
+  {
+   "id": 945,
+   "domain": "Observability",
+   "title": "Breadcrumb screen name"
+  },
+  {
+   "id": 946,
+   "domain": "Observability",
+   "title": "User id hash not email"
+  },
+  {
+   "id": 947,
+   "domain": "Observability",
+   "title": "PII scrubber on logs"
+  },
+  {
+   "id": 948,
+   "domain": "Observability",
+   "title": "Money op log without card data"
+  },
+  {
+   "id": 949,
+   "domain": "Observability",
+   "title": "Launch first frame signpost"
+  },
+  {
+   "id": 950,
+   "domain": "Observability",
+   "title": "Main thread hang signpost"
+  },
+  {
+   "id": 951,
+   "domain": "Observability",
+   "title": "Network fail sample rate"
+  },
+  {
+   "id": 952,
+   "domain": "Observability",
+   "title": "Feature flag exposure log"
+  },
+  {
+   "id": 953,
+   "domain": "Observability",
+   "title": "Release health dashboard doc"
+  },
+  {
+   "id": 954,
+   "domain": "Observability",
+   "title": "Alert on crash spike"
+  },
+  {
+   "id": 955,
+   "domain": "Observability",
+   "title": "Alert on payout failure"
+  },
+  {
+   "id": 956,
+   "domain": "Observability",
+   "title": "Alert on function error rate"
+  },
+  {
+   "id": 957,
+   "domain": "Observability",
+   "title": "Build number attached to crashes"
+  },
+  {
+   "id": 958,
+   "domain": "Observability",
+   "title": "OS version attached to crashes"
+  },
+  {
+   "id": 959,
+   "domain": "Observability",
+   "title": "Debug logs stripped in release"
+  },
+  {
+   "id": 960,
+   "domain": "Observability",
+   "title": "os_log categories per feature"
+  },
+  {
+   "id": 961,
+   "domain": "Observability",
+   "title": "Privacy manifest tracking domains"
+  },
+  {
+   "id": 962,
+   "domain": "Home",
+   "title": "Feed page size 24"
+  },
+  {
+   "id": 963,
+   "domain": "Home",
+   "title": "Feed dedupe video ids"
+  },
+  {
+   "id": 964,
+   "domain": "Home",
+   "title": "Pull to refresh cancels page"
+  },
+  {
+   "id": 965,
+   "domain": "Home",
+   "title": "Skeleton rows use AppTheme"
+  },
+  {
+   "id": 966,
+   "domain": "Home",
+   "title": "Impression logged once per session"
+  },
+  {
+   "id": 967,
+   "domain": "Home",
+   "title": "Click logs video id"
+  },
+  {
+   "id": 968,
+   "domain": "Home",
+   "title": "Shorts shelf separate query"
+  },
+  {
+   "id": 969,
+   "domain": "Home",
+   "title": "Live shelf uses real channels"
+  },
+  {
+   "id": 970,
+   "domain": "Home",
+   "title": "Continue watching shelf"
+  },
+  {
+   "id": 971,
+   "domain": "Home",
+   "title": "Subscriptions shelf when signed in"
+  },
+  {
+   "id": 972,
+   "domain": "Home",
+   "title": "Empty subscriptions copy"
+  },
+  {
+   "id": 973,
+   "domain": "Home",
+   "title": "Error feed retry"
+  },
+  {
+   "id": 974,
+   "domain": "Home",
+   "title": "Offline cached shelf"
+  },
+  {
+   "id": 975,
+   "domain": "Home",
+   "title": "Prefetch images first 8"
+  },
+  {
+   "id": 976,
+   "domain": "Home",
+   "title": "Scroll cells use drawingGroup"
+  },
+  {
+   "id": 977,
+   "domain": "Home",
+   "title": "Tab reselect scrolls top"
+  },
+  {
+   "id": 978,
+   "domain": "Home",
+   "title": "Deep link home topic"
+  },
+  {
+   "id": 979,
+   "domain": "Home",
+   "title": "Category chip persistence"
+  },
+  {
+   "id": 980,
+   "domain": "Home",
+   "title": "Safe area top bar"
+  },
+  {
+   "id": 981,
+   "domain": "Home",
+   "title": "iPad home columns"
+  },
+  {
+   "id": 982,
+   "domain": "Ship",
+   "title": "Privacy nutrition labels match SDK list"
+  },
+  {
+   "id": 983,
+   "domain": "Ship",
+   "title": "Tracking domains listed in privacy manifest"
+  },
+  {
+   "id": 984,
+   "domain": "Ship",
+   "title": "Required reason API UserDefaults"
+  },
+  {
+   "id": 985,
+   "domain": "Ship",
+   "title": "Required reason API file timestamp"
+  },
+  {
+   "id": 986,
+   "domain": "Ship",
+   "title": "Required reason API disk space"
+  },
+  {
+   "id": 987,
+   "domain": "Ship",
+   "title": "Export compliance encryption answers"
+  },
+  {
+   "id": 988,
+   "domain": "Ship",
+   "title": "Age rating questionnaire matches wager"
+  },
+  {
+   "id": 989,
+   "domain": "Ship",
+   "title": "App Review notes include demo account"
+  },
+  {
+   "id": 990,
+   "domain": "Ship",
+   "title": "iPad screenshot set"
+  },
+  {
+   "id": 991,
+   "domain": "Ship",
+   "title": "iPhone 6.7 screenshot set"
+  },
+  {
+   "id": 992,
+   "domain": "Ship",
+   "title": "Support URL returns 200"
+  },
+  {
+   "id": 993,
+   "domain": "Ship",
+   "title": "Marketing URL returns 200"
+  },
+  {
+   "id": 994,
+   "domain": "Ship",
+   "title": "Copyright string year is current"
+  },
+  {
+   "id": 995,
+   "domain": "Ship",
+   "title": "ATS exceptions each justified"
+  },
+  {
+   "id": 996,
+   "domain": "Ship",
+   "title": "Push entitlement matches provisioning"
+  },
+  {
+   "id": 997,
+   "domain": "Ship",
+   "title": "Associated domains for applinks"
+  },
+  {
+   "id": 998,
+   "domain": "Ship",
+   "title": "Release scheme strips debug menu"
+  },
+  {
+   "id": 999,
+   "domain": "Ship",
+   "title": "Version bump checklist"
+  },
+  {
+   "id": 1000,
+   "domain": "Ship",
+   "title": "TestFlight notes cover money paths"
+  }
+ ]
+}

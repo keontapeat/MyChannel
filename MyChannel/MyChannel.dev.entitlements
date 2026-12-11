@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- ================================================================ -->
+	<!-- 🛠 MyChannel DEV entitlements — Personal Team / free account     -->
+	<!-- Only capabilities a free Apple ID can provision are included.    -->
+	<!-- Push notifications, associated domains, app groups, and          -->
+	<!-- keychain sharing all require a paid Developer Program account.   -->
+	<!-- ================================================================ -->
+
+	<!-- Data protection is free-account compatible -->
+	<key>com.apple.developer.default-data-protection</key>
+	<string>NSFileProtectionComplete</string>
+</dict>
+</plist>

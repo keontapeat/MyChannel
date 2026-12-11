@@ -74,6 +74,7 @@ class RealtimeViewTracker: ObservableObject {
     /// Start tracking a video view and return the authoritative session ID.
     @discardableResult
     func startViewSession(videoId: String, userId: String?) async -> String? {
+        await ThumbnailExperimentService.shared.noteClick(videoId: videoId)
         // Return the live session instead of creating a second view for the same video.
         if let existing = activeViewSessions.values.first(where: { $0.videoId == videoId }) {
             return existing.id

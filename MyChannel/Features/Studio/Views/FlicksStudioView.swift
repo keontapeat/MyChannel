@@ -63,13 +63,20 @@ struct FlicksStudioView: View {
         }
     }
     
+    private var flickLikeRate: String {
+        let views = flicks.reduce(0) { $0 + $1.viewCount }
+        let likes = flicks.reduce(0) { $0 + $1.likeCount }
+        guard views > 0 else { return "—" }
+        return String(format: "%.0f%%", Double(likes) / Double(views) * 100)
+    }
+
     // MARK: - Stats Header
     
     private var flicksStatsHeader: some View {
         HStack(spacing: 12) {
             FlicksStatsCard(title: "Total Flicks", value: "\(flicks.count)", icon: "rectangle.portrait.fill", color: AppTheme.Colors.primary)
             FlicksStatsCard(title: "Total Views", value: formatNumber(flicks.reduce(0) { $0 + $1.viewCount }), icon: "eye.fill", color: .blue)
-            FlicksStatsCard(title: "Avg Watch", value: "92%", icon: "chart.line.uptrend.xyaxis", color: .green)
+            FlicksStatsCard(title: "Like rate", value: flickLikeRate, icon: "chart.line.uptrend.xyaxis", color: .green)
         }
     }
     
@@ -163,9 +170,9 @@ struct FlicksStudioView: View {
             }
             
             VStack(spacing: 12) {
-                FlicksTipRow(icon: "clock", title: "Keep it under 60 seconds", subtitle: "Shorter Flicks get 3x more views")
-                FlicksTipRow(icon: "text.bubble", title: "Add captions", subtitle: "80% watch without sound")
-                FlicksTipRow(icon: "music.note", title: "Use trending music", subtitle: "Increases discoverability by 5x")
+                FlicksTipRow(icon: "clock", title: "Keep it under 60 seconds", subtitle: "Short Flicks are easier to finish")
+                FlicksTipRow(icon: "text.bubble", title: "Add captions", subtitle: "Captions help people watching without sound")
+                FlicksTipRow(icon: "music.note", title: "Use music you have rights to", subtitle: "Cleared audio keeps the Flick up")
                 FlicksTipRow(icon: "hand.thumbsup", title: "Engage in first 3 seconds", subtitle: "Hook viewers immediately")
             }
         }
@@ -346,7 +353,6 @@ struct FlickUploadSheet: View {
     @Environment(\.dismiss) private var dismiss
     let onFlickCreated: (Video) -> Void
     
-    @State private var showingCamera = false
     @State private var showingPicker = false
     
     var body: some View {
@@ -369,7 +375,7 @@ struct FlickUploadSheet: View {
                 }
                 
                 VStack(spacing: 12) {
-                    Button(action: { showingCamera = true }) {
+                    Button(action: { showingPicker = true }) {
                         HStack {
                             Image(systemName: "camera.fill")
                                 .font(.system(size: 20))
@@ -410,6 +416,9 @@ struct FlickUploadSheet: View {
                         dismiss()
                     }
                 }
+            }
+            .fullScreenCover(isPresented: $showingPicker) {
+                UploadView()
             }
         }
     }
@@ -464,14 +473,22 @@ struct FlickEditorSheet: View {
                 
                 Section {
                     Button("Save Changes") {
-                        // Save changes
-                        dismiss()
+                        Task {
+                            try? await VideoFirestoreService.shared.updateVideoMetadata(
+                                videoId: flick.id,
+                                title: title,
+                                description: description
+                            )
+                            await MainActor.run { dismiss() }
+                        }
                     }
                     .disabled(title.isEmpty)
-                    
+
                     Button("Delete Flick", role: .destructive) {
-                        // Delete flick
-                        dismiss()
+                        Task {
+                            try? await VideoFirestoreService.shared.deleteVideo(videoId: flick.id)
+                            await MainActor.run { dismiss() }
+                        }
                     }
                 }
             }

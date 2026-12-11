@@ -9,12 +9,12 @@ struct RawPlayerLayerView: UIViewRepresentable {
         let view = RawPlayerContainerView()
         view.backgroundColor = .clear
         view.playerLayer.videoGravity = videoGravity
-        view.playerLayer.player = player
+        view.playerLayer.player = NativePiPController.shared.claims(player) ? nil : player
         return view
     }
 
     func updateUIView(_ uiView: RawPlayerContainerView, context: Context) {
-        uiView.playerLayer.player = player
+        uiView.playerLayer.player = NativePiPController.shared.claims(player) ? nil : player
         uiView.playerLayer.videoGravity = videoGravity
     }
 

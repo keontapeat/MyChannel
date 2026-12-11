@@ -188,6 +188,14 @@ struct StudioSettingsView: View {
                 }))
             }
             
+            Section("Studio records") {
+                NavigationLink("Audience segments") { StudioAudienceSegmentsView() }
+                NavigationLink("Sponsorships") { StudioSponsorshipsView() }
+                NavigationLink("Licensing deals") { StudioLicensingDealsView() }
+                NavigationLink("Rights clearances") { StudioClearancesView() }
+                NavigationLink("Format jobs") { StudioFormatJobsView() }
+            }
+
             Section {
                 Button("Clear Cache", role: .destructive) {}
                 Button("Reset All Settings", role: .destructive) {

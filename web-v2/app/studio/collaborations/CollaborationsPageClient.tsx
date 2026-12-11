@@ -23,7 +23,12 @@ export default function CollaborationsPageClient() {
   const [tab, setTab] = useState<'active' | 'requests' | 'past'>('active');
   const [collabs, setCollabs] = useState<Collaboration[]>([]);
   const [loading, setLoading] = useState(true);
-  const uid = auth?.currentUser?.uid;
+  const [uid, setUid] = useState<string | null>(auth?.currentUser?.uid ?? null);
+
+  useEffect(() => {
+    const unsub = auth?.onAuthStateChanged?.((u) => setUid(u?.uid ?? null));
+    return () => { if (typeof unsub === 'function') unsub(); };
+  }, []);
 
   useEffect(() => {
     if (!uid) { setLoading(false); return; }
@@ -58,8 +63,14 @@ export default function CollaborationsPageClient() {
   };
 
   const updateStatus = async (id: string, status: string) => {
+    const previous = collabs;
     setCollabs((prev) => prev.map((c) => c.id === id ? { ...c, status } : c));
-    await updateDoc(doc(db, 'collaborations', id), { status });
+    try {
+      await updateDoc(doc(db, 'collaborations', id), { status });
+    } catch (e) {
+      console.error(e);
+      setCollabs(previous);
+    }
   };
 
   const filtered = collabs.filter((c) => {

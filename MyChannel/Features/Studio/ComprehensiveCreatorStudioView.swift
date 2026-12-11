@@ -17,12 +17,14 @@ struct ComprehensiveCreatorStudioView: View {
     
     let videoIdToAnalyze: String? // Optional video ID to focus on when opening
     @Environment(\.dismiss) private var dismiss
-    @State var selectedTab: StudioTab = .dashboard
+    @State var selectedTab: StudioTab
     @State var showingUploadModal = false
-    @State var selectedVideoId: String? = nil
+    @State var selectedVideoId: String?
     
     init(videoId: String? = nil) {
         self.videoIdToAnalyze = videoId
+        _selectedTab = State(initialValue: videoId == nil ? .dashboard : .content)
+        _selectedVideoId = State(initialValue: videoId)
     }
     
     enum StudioTab: String, CaseIterable, Hashable {
@@ -60,10 +62,28 @@ struct ComprehensiveCreatorStudioView: View {
             }
         }
     }
+
+    /// Tabs a reviewer can open in this build. Earnings, monetization, and AI Studio
+    /// read stored channel data. Scores that are not recorded stay blank.
+    var visibleStudioTabs: [StudioTab] {
+        StudioTab.allCases.filter { tab in
+            switch tab {
+            case .earnings, .monetization:
+                return AppConfig.Features.enableCreatorMonetization
+            case .aiStudio:
+                return AppConfig.Features.enableAICoCreator
+            default:
+                return true
+            }
+        }
+    }
     
     var body: some View {
         // 🔥 MOBILE-FIRST CREATOR STUDIO: Always show main content on mobile
         mainContentArea
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                mobileQuickTabs
+            }
             .navigationTitle("Creator Studio")
             .navigationBarBackButtonHidden(true)
             .toolbar {
@@ -85,7 +105,7 @@ struct ComprehensiveCreatorStudioView: View {
                         
                         // 🔥 MOBILE NAVIGATION: Studio sections menu
                         Menu {
-                            ForEach(StudioTab.allCases, id: \.self) { tab in
+                            ForEach(visibleStudioTabs, id: \.self) { tab in
                                 Button(action: { 
                                     selectedTab = tab
                                     HapticManager.shared.impact(style: .light)
@@ -129,15 +149,14 @@ struct ComprehensiveCreatorStudioView: View {
             UploadView()
                 .environmentObject(appState)
         }
-        .safeAreaInset(edge: .bottom) {
-            // 🔥 MOBILE QUICK TABS: Bottom navigation for key sections
-            mobileQuickTabs
-        }
         .onAppear {
             // If videoId provided, navigate to content tab and select that video
             if let videoId = videoIdToAnalyze {
                 selectedTab = .content
                 selectedVideoId = videoId
+            }
+            if !visibleStudioTabs.contains(selectedTab) {
+                selectedTab = .dashboard
             }
             
             // Load initial analytics data
@@ -182,116 +201,6 @@ struct ComprehensiveCreatorStudioView: View {
         }
     }
     
-    // MARK: - Sidebar Navigation
-    
-    private var sidebarNavigation: some View {
-        List(StudioTab.allCases, id: \.self) { tab in
-            NavigationLink(destination: destinationView(for: tab)) {
-                HStack(spacing: 12) {
-                    Image(systemName: tab.icon)
-                        .font(.system(size: 16))
-                        .foregroundColor(AppTheme.Colors.textSecondary)
-                        .frame(width: 20)
-                    
-                    Text(tab.rawValue)
-                        .font(.system(size: 15, weight: .regular))
-                        .foregroundColor(AppTheme.Colors.textPrimary)
-                    
-                    Spacer()
-                    
-                    // Badge for notifications
-                    if tab == .community && hasNewComments {
-                        Circle()
-                            .fill(.red)
-                            .frame(width: 8, height: 8)
-                    }
-                    
-                    if tab == .copyright && hasCopyrightClaims {
-                        Circle()
-                            .fill(.orange)
-                            .frame(width: 8, height: 8)
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-            .simultaneousGesture(TapGesture().onEnded {
-                selectedTab = tab
-                HapticManager.shared.impact(style: .light)
-            })
-        }
-        .listStyle(.sidebar)
-        .navigationTitle("Studio")
-    }
-    
-    // MARK: - Navigation Destination
-    
-    @ViewBuilder
-    func destinationView(for tab: StudioTab) -> some View {
-        switch tab {
-        case .dashboard:
-            // 🔥 NUCLEAR: Use the new YouTube-parity dashboard
-            NuclearYouTubeStudioDashboard()
-                .navigationTitle("Dashboard")
-        case .aiStudio:
-            AICreatorStudioView()
-                .navigationTitle("AI Studio")
-        case .content:
-            ContentManagementView()
-                .navigationTitle("Content")
-        case .analytics:
-            AdvancedAnalyticsView()
-                .navigationTitle("Analytics")
-        case .earnings:
-            // 🔥 FIX 3.1.1: Gate external payment features
-            if AppConfig.Features.enableCreatorMonetization {
-                EarningsManagementView()
-                    .navigationTitle("Earnings")
-            } else {
-                VStack(spacing: 16) {
-                    Image(systemName: "dollarsign.circle")
-                        .font(.system(size: 48))
-                        .foregroundColor(.secondary)
-                    Text("Earnings Coming Soon")
-                        .font(.title3.bold())
-                    Text("Creator monetization will be available in a future update.")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-                .padding()
-                .navigationTitle("Earnings")
-            }
-        case .customization:
-            ChannelCustomizationView()
-                .navigationTitle("Customization")
-        case .community:
-            // 🔥 NUCLEAR: Full YouTube-parity comments management
-            NuclearCommentsManagementView()
-                .navigationTitle("Community")
-        case .premieres:
-            PremieresManagementView()
-                .navigationTitle("Premieres")
-        case .live:
-            LiveStreamingStudioView()
-                .navigationTitle("Live")
-        case .flicks:
-            FlicksStudioView()
-                .navigationTitle("Flicks")
-        case .playlists:
-            PlaylistManagementView()
-                .navigationTitle("Playlists")
-        case .copyright:
-            CopyrightManagementView()
-                .navigationTitle("Copyright")
-        case .monetization:
-            MonetizationStudioView()
-                .navigationTitle("Monetization")
-        case .settings:
-            StudioSettingsView()
-                .navigationTitle("Settings")
-        }
-    }
-    
     // MARK: - Main Content Area
     
     @ViewBuilder
@@ -301,28 +210,16 @@ struct ComprehensiveCreatorStudioView: View {
             // 🔥 NUCLEAR: Use the new YouTube-parity dashboard
             NuclearYouTubeStudioDashboard()
         case .aiStudio:
-            AICreatorStudioView()
+            if AppConfig.Features.enableAICoCreator {
+                AICreatorStudioView()
+            }
         case .content:
-            ContentManagementView()
+            ContentManagementView(selectedVideoId: selectedVideoId)
         case .analytics:
             AdvancedAnalyticsView()
         case .earnings:
-            // 🔥 FIX 3.1.1: Gate external payment features
             if AppConfig.Features.enableCreatorMonetization {
                 EarningsManagementView()
-            } else {
-                VStack(spacing: 16) {
-                    Image(systemName: "dollarsign.circle")
-                        .font(.system(size: 48))
-                        .foregroundColor(.secondary)
-                    Text("Earnings Coming Soon")
-                        .font(.title3.bold())
-                    Text("Creator monetization will be available in a future update.")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-                .padding()
             }
         case .customization:
             ChannelCustomizationView()
@@ -340,20 +237,13 @@ struct ComprehensiveCreatorStudioView: View {
         case .copyright:
             CopyrightManagementView()
         case .monetization:
-            MonetizationStudioView()
+            if AppConfig.Features.enableCreatorMonetization {
+                MonetizationStudioView()
+            }
         case .settings:
             StudioSettingsView()
         }
     }
     
-    // MARK: - Computed Properties
-    
-    private var hasNewComments: Bool {
-        false
-    }
-    
-    private var hasCopyrightClaims: Bool {
-        false
-    }
 }
 

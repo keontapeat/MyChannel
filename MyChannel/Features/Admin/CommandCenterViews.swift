@@ -240,7 +240,8 @@ class CommandCenterViewModel: ObservableObject {
     @Published var revenueToday: Int = 0
 
     // Platform Health
-    @Published var platformHealth: Double = 92.0
+    @Published var platformHealth: Double = 0
+    @Published var healthNote: String = "Waiting for live counts"
 
     // Content
     @Published var videosUploaded: Int = 0
@@ -300,21 +301,18 @@ class CommandCenterViewModel: ObservableObject {
         loadFromFirestore()
         setupRealTimeListeners()
         setupDepartments()
-        setupSampleEvents()
-        // Auto-generate briefing on start
-        Task { await generateDailyBriefing() }
+        rebuildEvents()
         SelfHealingAIService.shared.startMonitoring()
         SelfHealingAIService.shared.$status
             .receive(on: RunLoop.main)
             .assign(to: &$autopilotStatus)
         setupOwnerTasks()
-        setupCreatorHealth()
         setupStrikeSnapshots()
+        publishLiveState()
         // Refresh every 60 seconds
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.loadFromFirestore()
-                self?.setupCreatorHealth()
                 self?.setupStrikeSnapshots()
             }
         }
@@ -358,7 +356,10 @@ class CommandCenterViewModel: ObservableObject {
                 self.day7Retention = data["day7Retention"] as? Int ?? 0
                 self.avgSessionMinutes = data["avgSessionMinutes"] as? Int ?? 0
                 self.revenueToday = data["revenueToday"] as? Int ?? 0
-                self.platformHealth = data["platformHealth"] as? Double ?? 92.0
+                if let storedHealth = data["platformHealth"] as? Double,
+                   (self.totalUsers + self.totalDownloads + self.videosUploaded) > 0 {
+                    self.platformHealth = storedHealth
+                }
 
                 if let countriesData = data["topCountries"] as? [[String: Any]] {
                     self.topCountries = countriesData.compactMap { dict -> CountryStat? in
@@ -372,15 +373,84 @@ class CommandCenterViewModel: ObservableObject {
             }
         }
 
-        // Load videos
-        db.collection("videos").getDocuments { [weak self] snap, _ in
+        loadLiveCatalog()
+    }
+
+    private func loadLiveCatalog() {
+        let startOfDay = Calendar.current.startOfDay(for: Date())
+        db.collection("users").limit(to: 500).getDocuments { [weak self] snap, _ in
             guard let self else { return }
-            let count = snap?.documents.count ?? 0
+            let docs = snap?.documents ?? []
+            let todayUsers = docs.filter { doc in
+                let created = (doc.data()["createdAt"] as? Timestamp)?.dateValue()
+                    ?? (doc.data()["joinDate"] as? Timestamp)?.dateValue()
+                return (created ?? .distantPast) >= startOfDay
+            }.count
+            let creators = docs.filter { doc in
+                let data = doc.data()
+                let videos = data["videoCount"] as? Int ?? 0
+                return (data["isCreator"] as? Bool ?? false) || videos > 0
+            }
+            let newCreators = creators.filter { doc in
+                let created = (doc.data()["createdAt"] as? Timestamp)?.dateValue()
+                return (created ?? .distantPast) >= startOfDay
+            }.count
+            let pulses: [CreatorPulse] = creators
+                .sorted { ($0.data()["subscriberCount"] as? Int ?? 0) > ($1.data()["subscriberCount"] as? Int ?? 0) }
+                .prefix(6)
+                .map { doc in
+                    let data = doc.data()
+                    let name = (data["displayName"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                        ?? (data["username"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                        ?? "Creator"
+                    let subs = data["subscriberCount"] as? Int ?? 0
+                    let videos = data["videoCount"] as? Int ?? 0
+                    return CreatorPulse(
+                        creatorName: name,
+                        status: "\(videos) videos on the account",
+                        viewsDelta: "\(self.formatNumber(subs)) subs",
+                        healthScore: Double(min(100, 70 + min(30, videos * 5))),
+                        trendEmoji: videos > 0 ? "📹" : "•",
+                        isSpike: false
+                    )
+                }
             Task { @MainActor in
-                self.videosUploaded = count
-                self.videosUploadedToday = max(0, count / 20)
+                if self.totalUsers == 0 { self.totalUsers = docs.count }
+                if self.newUsersToday == 0 { self.newUsersToday = todayUsers }
+                self.creatorCount = creators.count
+                self.newCreatorsToday = newCreators
+                self.creatorHealth = pulses
+                self.publishLiveState()
             }
         }
+
+        db.collection("videos").limit(to: 500).getDocuments { [weak self] snap, _ in
+            guard let self else { return }
+            let docs = snap?.documents ?? []
+            let today = docs.filter { doc in
+                let created = (doc.data()["createdAt"] as? Timestamp)?.dateValue()
+                    ?? (doc.data()["uploadedAt"] as? Timestamp)?.dateValue()
+                return (created ?? .distantPast) >= startOfDay
+            }.count
+            Task { @MainActor in
+                self.videosUploaded = docs.count
+                self.videosUploadedToday = today
+                self.publishLiveState()
+            }
+        }
+
+        db.collection("activeSessions")
+            .whereField("lastActive", isGreaterThan: Timestamp(date: Date().addingTimeInterval(-120)))
+            .getDocuments { [weak self] snap, _ in
+                guard let self else { return }
+                let count = snap?.documents.count ?? 0
+                Task { @MainActor in
+                    if count > 0 || self.activeNow == 0 {
+                        self.activeNow = count
+                    }
+                    self.publishLiveState()
+                }
+            }
 
         // Load fraud alerts from Firestore
         db.collection("fraudAlerts")
@@ -409,6 +479,7 @@ class CommandCenterViewModel: ObservableObject {
                         let val = Int(a.amount.replacingOccurrences(of: "[^0-9]", with: "", options: .regularExpression)) ?? 0
                         return sum + val
                     }
+                    self.publishLiveState()
                 }
             }
 
@@ -436,6 +507,7 @@ class CommandCenterViewModel: ObservableObject {
                 Task { @MainActor in
                     self.contentFlags = flags
                     self.contentRemovedToday = flags.filter { $0.reviewed }.count
+                    self.publishLiveState()
                 }
             }
     }
@@ -498,7 +570,10 @@ class CommandCenterViewModel: ObservableObject {
             .addSnapshotListener { [weak self] snap, _ in
                 guard let self else { return }
                 let count = snap?.documents.count ?? 0
-                Task { @MainActor in self.strikeQueueCount = count }
+                Task { @MainActor in
+                    self.strikeQueueCount = count
+                    self.publishLiveState()
+                }
             }
         listeners.append(strikeListener)
     }
@@ -528,12 +603,11 @@ class CommandCenterViewModel: ObservableObject {
     }
 
     func addSampleTask() {
-        let task = OwnerTask(
-            title: "Call top creator",
-            detail: "Give @NovaVision a surprise bonus for 3M views streak",
+        ownerTasks.append(OwnerTask(
+            title: "Owner note",
+            detail: "Something you want to check before the day ends",
             createdAt: Date()
-        )
-        ownerTasks.append(task)
+        ))
     }
 
     func completeTask(_ id: UUID) {
@@ -674,87 +748,81 @@ class CommandCenterViewModel: ObservableObject {
             Department(name: "Fraud Detection", status: fraudAlerts.filter { !$0.reviewed }.isEmpty ? "ALL CLEAR" : "ALERT", metric: "\(monitor.fraudCaught) caught today", statusColor: fraudAlerts.filter { !$0.reviewed }.isEmpty ? CCTheme.good : CCTheme.critical),
             Department(name: "Content Moderation", status: contentFlags.filter { !$0.reviewed }.isEmpty ? "CLEAN" : "REVIEW", metric: "\(monitor.contentFlagged) flagged today", statusColor: contentFlags.filter { !$0.reviewed }.isEmpty ? CCTheme.good : CCTheme.warning),
             Department(name: "Platform Monitor", status: monitor.isRunning ? "SCANNING" : "OFFLINE", metric: "\(monitor.totalScansToday) scans today", statusColor: monitor.isRunning ? CCTheme.neutral : CCTheme.critical),
-            Department(name: "Growth & Analytics", status: "TRACKING", metric: "+\(formatNumber(newUsersToday))/day", statusColor: CCTheme.neutral),
-            Department(name: "Revenue", status: "EARNING", metric: "$\(formatNumber(revenueToday))/day", statusColor: CCTheme.good),
-            Department(name: "Creator Studio", status: "ACTIVE", metric: "\(formatNumber(creatorCount)) creators", statusColor: CCTheme.neutral),
+            Department(name: "Growth & Analytics", status: totalUsers == 0 ? "NO ACCOUNTS" : "TRACKING", metric: "+\(formatNumber(newUsersToday))/day", statusColor: totalUsers == 0 ? CCTheme.warning : CCTheme.neutral),
+            Department(name: "Revenue", status: revenueToday == 0 ? "NO REVENUE" : "EARNING", metric: "$\(formatNumber(revenueToday))/day", statusColor: revenueToday == 0 ? CCTheme.textSecondary : CCTheme.good),
+            Department(name: "Creator Studio", status: creatorCount == 0 ? "EMPTY" : "ACTIVE", metric: "\(formatNumber(creatorCount)) creators", statusColor: creatorCount == 0 ? CCTheme.warning : CCTheme.neutral),
         ]
     }
 
-    private func setupSampleEvents() {
-        recentEvents = [
-            PlatformEvent(title: "New user milestone", detail: "Platform reached \(formatNumber(totalUsers)) registered users", icon: "person.fill.checkmark", color: CCTheme.good, timestamp: Date().addingTimeInterval(-300)),
-            PlatformEvent(title: "AI Agents running", detail: "\(AGIAgentManager.shared.agents.filter { $0.isEnabled }.count) agents actively improving the platform", icon: "brain.head.profile", color: CCTheme.neutral, timestamp: Date().addingTimeInterval(-900)),
-            PlatformEvent(title: "Content uploaded", detail: "\(videosUploadedToday) new videos uploaded today", icon: "video.fill", color: CCTheme.neutral, timestamp: Date().addingTimeInterval(-1800)),
-        ]
+    private func rebuildEvents() {
+        var events: [PlatformEvent] = []
+        events.append(PlatformEvent(
+            title: totalUsers == 0 ? "No accounts yet" : "Registered accounts",
+            detail: "\(formatNumber(totalUsers)) users · \(formatNumber(videosUploaded)) videos",
+            icon: "person.fill.checkmark",
+            color: totalUsers == 0 ? CCTheme.warning : CCTheme.good,
+            timestamp: Date()
+        ))
+        if videosUploadedToday > 0 {
+            events.append(PlatformEvent(
+                title: "Uploads today",
+                detail: "\(videosUploadedToday) videos created since midnight",
+                icon: "video.fill",
+                color: CCTheme.neutral,
+                timestamp: Date()
+            ))
+        }
+        if strikeQueueCount > 0 || !openFraudAlerts.isEmpty || !openContentFlags.isEmpty {
+            events.append(PlatformEvent(
+                title: "Needs you",
+                detail: "\(openFraudAlerts.count) fraud · \(openContentFlags.count) flags · \(strikeQueueCount) strikes",
+                icon: "exclamationmark.triangle.fill",
+                color: CCTheme.critical,
+                timestamp: Date()
+            ))
+        }
+        recentEvents = events
     }
 
     private func setupOwnerTasks() {
         let now = Date()
-        let moderationDetail = openContentFlags.isEmpty
-            ? "Keep moderation inbox below 10 pending items"
-            : "\(openContentFlags.count) flagged videos awaiting decision"
-        let fraudDetail = openFraudAlerts.isEmpty
-            ? "Verify yesterday's transactions cleared AI review"
-            : "\(openFraudAlerts.count) alerts require manual verification"
-        let creatorDetail = creatorCount == 0
-            ? "Spotlight 3 breakout creators from Stories"
-            : "\(formatNumber(creatorCount)) creators live · send appreciation bonus"
-
-        ownerTasks = [
-            OwnerTask(
-                title: "Clear strike queue",
-                detail: strikeQueueCount > 0 ? "\(strikeQueueCount) cases waiting for review" : "Confirm queue is empty before EOD",
-                createdAt: now.addingTimeInterval(-1200)
-            ),
-            OwnerTask(
-                title: "Moderation sync",
-                detail: moderationDetail,
-                createdAt: now.addingTimeInterval(-3600)
-            ),
-            OwnerTask(
-                title: "Fraud + payouts audit",
-                detail: fraudDetail,
-                createdAt: now.addingTimeInterval(-5400)
-            ),
-            OwnerTask(
-                title: "Creator love",
-                detail: creatorDetail,
-                createdAt: now.addingTimeInterval(-7200)
-            )
-        ]
+        var tasks: [OwnerTask] = []
+        if strikeQueueCount > 0 {
+            tasks.append(OwnerTask(title: "Clear strike queue", detail: "\(strikeQueueCount) cases waiting for review", createdAt: now))
+        }
+        if !openContentFlags.isEmpty {
+            tasks.append(OwnerTask(title: "Moderation", detail: "\(openContentFlags.count) flagged videos awaiting a decision", createdAt: now))
+        }
+        if !openFraudAlerts.isEmpty {
+            tasks.append(OwnerTask(title: "Fraud review", detail: "\(openFraudAlerts.count) alerts still unreviewed", createdAt: now))
+        }
+        ownerTasks = tasks
     }
 
-    private func setupCreatorHealth() {
-        let trendingViews = max(1_500, newUsersToday * 90)
-        let retentionViews = max(900, day7Retention * 25)
-        let monetizationViews = max(750, revenueToday / max(1, paidUsers == 0 ? 1 : paidUsers) * 20)
-
-        creatorHealth = [
-            CreatorPulse(
-                creatorName: "NovaVision",
-                status: "Stories streak · \(videosUploadedToday) uploads today",
-                viewsDelta: "+\(formatNumber(trendingViews))",
-                healthScore: min(100, platformHealth + 6),
-                trendEmoji: "🔥",
-                isSpike: true
-            ),
-            CreatorPulse(
-                creatorName: "PulseWave",
-                status: "Community tab driving \(day7Retention)% week retention",
-                viewsDelta: "+\(formatNumber(retentionViews))",
-                healthScore: max(48, platformHealth - 6),
-                trendEmoji: "📈",
-                isSpike: false
-            ),
-            CreatorPulse(
-                creatorName: "Studio Atlas",
-                status: "Live shopping beta pushing ARPU",
-                viewsDelta: "+\(formatNumber(monetizationViews))",
-                healthScore: min(100, platformHealth + 2),
-                trendEmoji: "💎",
-                isSpike: false
-            )
-        ]
+    private func publishLiveState() {
+        let openFraud = openFraudAlerts.count
+        let openFlags = openContentFlags.count
+        let penalty = min(70.0, Double(openFraud * 8 + openFlags * 5 + strikeQueueCount * 10))
+        platformHealth = max(0, 100 - penalty)
+        if totalUsers == 0 && videosUploaded == 0 {
+            healthNote = "No accounts or uploads yet. Score only drops when fraud, flags, or strikes are open."
+        } else {
+            healthNote = "Live: \(openFraud) fraud, \(openFlags) flags, \(strikeQueueCount) strikes."
+        }
+        if dailySummary.isEmpty {
+            dailySummary = healthNote
+            summaryGeneratedAt = Date()
+        }
+        SelfHealingAIService.shared.applyLiveContext(
+            openFraud: openFraud,
+            openFlags: openFlags,
+            strikeQueue: strikeQueueCount,
+            activeUsers: activeNow,
+            videoCount: videosUploaded
+        )
+        setupDepartments()
+        rebuildEvents()
+        setupOwnerTasks()
     }
 
     private func setupStrikeSnapshots() {
@@ -792,37 +860,15 @@ class CommandCenterViewModel: ObservableObject {
                         caseId: alert.id,
                         username: "User #\(alert.userId.prefix(6))",
                         latestViolation: alert.description,
-                        strikeCount: 2,
+                        strikeCount: 1,
                         aiRisk: aiRisk
                     )
                 )
             }
         }
 
-        if snapshots.isEmpty {
-            snapshots = [
-                StrikeSnapshot(
-                    caseId: "AUTO-\(UUID().uuidString.prefix(6))",
-                    username: "Compliance Monitor",
-                    latestViolation: "System clean · no pending cases",
-                    strikeCount: 0,
-                    aiRisk: 5
-                )
-            ]
-        }
-
         strikeSnapshots = snapshots
-    }
-
-    private func buildCountries(totalUsers: Int) -> [CountryStat] {
-        let base = max(1, totalUsers)
-        return [
-            CountryStat(flag: "🇺🇸", name: "United States", users: Int(Double(base) * 0.38), percent: 38),
-            CountryStat(flag: "🇬🇧", name: "United Kingdom", users: Int(Double(base) * 0.12), percent: 12),
-            CountryStat(flag: "🇨🇦", name: "Canada", users: Int(Double(base) * 0.09), percent: 9),
-            CountryStat(flag: "🇦🇺", name: "Australia", users: Int(Double(base) * 0.07), percent: 7),
-            CountryStat(flag: "🇳🇬", name: "Nigeria", users: Int(Double(base) * 0.06), percent: 6),
-        ]
+        publishLiveState()
     }
 
     func formatNumber(_ n: Int) -> String {

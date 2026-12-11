@@ -28,7 +28,10 @@ const MainLayout = ({ children }: MainLayoutProps) => {
   };
 
   // Close the mobile drawer whenever the route changes
-  useEffect(() => { setMobileOpen(false); }, [pathname]);
+  useEffect(() => {
+    if (mobileOpen) setMobileOpen(false);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
 
   if (pathname.startsWith('/flicks')) {
     return <main className="fixed inset-0 overflow-hidden bg-black">{children}</main>;

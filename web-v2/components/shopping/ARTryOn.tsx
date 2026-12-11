@@ -1,7 +1,7 @@
 // AR Try-On Component - Professional Implementation
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import type { Product } from '@/types/shopping';
 
 interface ARTryOnProps {
@@ -19,14 +19,18 @@ export default function ARTryOn({ product, onClose, onAddToCart }: ARTryOnProps)
   const [cameraActive, setCameraActive] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    startCamera();
-    return () => {
-      stopCamera();
-    };
+  const stopCamera = useCallback(() => {
+    setStream((current) => {
+      if (current) {
+        current.getTracks().forEach((track) => track.stop());
+        setCameraActive(false);
+        return null;
+      }
+      return current;
+    });
   }, []);
 
-  async function startCamera() {
+  const startCamera = useCallback(async () => {
     try {
       const mediaStream = await navigator.mediaDevices.getUserMedia({
         video: {
@@ -35,10 +39,8 @@ export default function ARTryOn({ product, onClose, onAddToCart }: ARTryOnProps)
           height: { ideal: 720 },
         },
       });
-
       setStream(mediaStream);
       setCameraActive(true);
-
       if (videoRef.current) {
         videoRef.current.srcObject = mediaStream;
       }
@@ -46,15 +48,12 @@ export default function ARTryOn({ product, onClose, onAddToCart }: ARTryOnProps)
       console.error('Error accessing camera:', err);
       setError('Failed to access camera. Please grant camera permissions.');
     }
-  }
+  }, []);
 
-  function stopCamera() {
-    if (stream) {
-      stream.getTracks().forEach((track) => track.stop());
-      setStream(null);
-      setCameraActive(false);
-    }
-  }
+  useEffect(() => {
+    startCamera();
+    return () => { stopCamera(); };
+  }, [startCamera, stopCamera]);
 
   function takeScreenshot() {
     if (!videoRef.current || !canvasRef.current) return;
@@ -70,11 +69,11 @@ export default function ARTryOn({ product, onClose, onAddToCart }: ARTryOnProps)
     context.drawImage(video, 0, 0, canvas.width, canvas.height);
 
     const screenshot = canvas.toDataURL('image/png');
-    setScreenshots([...screenshots, screenshot]);
+    setScreenshots((prev) => [...prev, screenshot]);
   }
 
   function deleteScreenshot(index: number) {
-    setScreenshots(screenshots.filter((_, i) => i !== index));
+    setScreenshots((prev) => prev.filter((_, i) => i !== index));
   }
 
   function downloadScreenshot(screenshot: string, index: number) {

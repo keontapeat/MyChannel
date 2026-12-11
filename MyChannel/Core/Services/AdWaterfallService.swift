@@ -117,44 +117,37 @@ final class AdWaterfallService: ObservableObject {
     
     private func requestAdMobAd(request: WaterfallAdRequest) async -> AdResponse? {
         #if canImport(GoogleMobileAds)
+        let unitID = AdMobManager.AdUnitIDs.interstitial
+        guard AdMobManager.AdUnitIDs.isShipable(unitID) else {
+            print("⏳ [AdWaterfall] Skipping AdMob — no shippable interstitial unit")
+            return nil
+        }
         return await withCheckedContinuation { continuation in
-            // Configure AdMob request
-            let gadRequest = GADRequest()
-            
-            // Set targeting
-            if let age = request.targeting.age {
-                gadRequest.birthday = Calendar.current.date(byAdding: .year, value: -age, to: Date())
-            }
-            
-            if let gender = request.targeting.gender {
-                gadRequest.gender = gender == "male" ? .male : (gender == "female" ? .female : .unknown)
-            }
-            
-            // Request interstitial ad
-            GADInterstitialAd.load(withAdUnitID: "ca-app-pub-YOUR_PUBLISHER_ID/YOUR_AD_UNIT_ID", request: gadRequest) { ad, error in
+            let gadRequest = AdMobManager.shared.makeAdRequest()
+            GADInterstitialAd.load(withAdUnitID: unitID, request: gadRequest) { ad, error in
                 if let error = error {
-                    print("AdMob error: \(error)")
+                    print("AdMob error: \(error.localizedDescription)")
                     continuation.resume(returning: nil)
                     return
                 }
-                
-                if let ad = ad {
-                    let response = AdResponse(
-                        requestId: request.requestId,
-                        adId: "admob_\(UUID().uuidString)",
-                        source: .admob,
-                        creativeURL: nil, // AdMob handles creative internally
-                        clickURL: nil,
-                        impressionURL: nil,
-                        duration: 30, // Typical interstitial duration
-                        cpm: Double.random(in: 1.0...5.0),
-                        currency: "USD",
-                        fillRate: 0.85
-                    )
-                    continuation.resume(returning: response)
-                } else {
+                guard ad != nil else {
                     continuation.resume(returning: nil)
+                    return
                 }
+                // Paid amount comes from the AdMob paid-event callback, not a guessed CPM.
+                let response = AdResponse(
+                    requestId: request.requestId,
+                    adId: "admob_\(UUID().uuidString)",
+                    source: .admob,
+                    creativeURL: nil,
+                    clickURL: nil,
+                    impressionURL: nil,
+                    duration: 15,
+                    cpm: 0,
+                    currency: "USD",
+                    fillRate: 1
+                )
+                continuation.resume(returning: response)
             }
         }
         #else

@@ -6,9 +6,14 @@
 //
 
 import SwiftUI
+#if canImport(FirebaseFirestore)
+import FirebaseFirestore
+#endif
 
 struct CopyrightManagementView: View {
-    @State private var claims: [CopyrightClaim] = []
+    @EnvironmentObject private var appState: AppState
+    @State private var claims: [StudioCopyrightClaim] = []
+    @State private var isLoading = true
     
     var body: some View {
         ScrollView {
@@ -21,18 +26,14 @@ struct CopyrightManagementView: View {
             .padding(16)
         }
         .navigationTitle("Copyright")
+        .task { await loadClaims() }
     }
     
     private var statusOverview: some View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
-                StatusCard(title: "Active Claims", value: "0", icon: "exclamationmark.triangle.fill", color: .orange)
-                StatusCard(title: "Protected", value: "100%", icon: "shield.checkmark.fill", color: .green)
-            }
-            
-            HStack(spacing: 12) {
-                StatusCard(title: "Strikes", value: "0", icon: "hand.raised.fill", color: .red)
-                StatusCard(title: "Resolved", value: "0", icon: "checkmark.circle.fill", color: .blue)
+                StatusCard(title: "Active Claims", value: isLoading ? "…" : "\(claims.count)", icon: "exclamationmark.triangle.fill", color: .orange)
+                StatusCard(title: "Disputed", value: isLoading ? "…" : "\(claims.filter(\.disputed).count)", icon: "shield.checkmark.fill", color: .green)
             }
         }
     }
@@ -49,13 +50,36 @@ struct CopyrightManagementView: View {
                         .foregroundColor(.green)
                     Text("No Active Claims")
                         .font(.system(size: 18, weight: .semibold))
-                    Text("Your content is protected")
+                    Text(isLoading ? "Checking your videos…" : "No claims are filed on your videos.")
                         .font(.system(size: 14))
                         .foregroundColor(.secondary)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(40)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            } else {
+                ForEach(claims) { claim in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(claim.videoTitle)
+                            .font(.system(size: 16, weight: .semibold))
+                        Text(claim.claimant.isEmpty ? claim.status : "\(claim.claimant) · \(claim.status)")
+                            .font(.system(size: 13))
+                            .foregroundColor(.secondary)
+                        if claim.disputed {
+                            Text("Dispute recorded")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(.orange)
+                        } else {
+                            Button("Dispute this claim") {
+                                Task { await dispute(claim) }
+                            }
+                            .font(.system(size: 14, weight: .semibold))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                }
             }
         }
     }
@@ -67,23 +91,9 @@ struct CopyrightManagementView: View {
             
             ProtectionToolCard(
                 icon: "cpu",
-                title: "AI Content ID",
-                description: "Automatically detect your content across the platform",
-                action: "Enable"
-            )
-            
-            ProtectionToolCard(
-                icon: "bell.badge.fill",
-                title: "Copyright Alerts",
-                description: "Get notified when someone uses your content",
-                action: "Setup"
-            )
-            
-            ProtectionToolCard(
-                icon: "lock.shield.fill",
-                title: "Watermark Protection",
-                description: "Add visible watermarks to your videos",
-                action: "Configure"
+                title: "Content ID",
+                description: "Matches are filed on videos/{id}/copyrightClaims when the rights system finds a match.",
+                action: "Automatic"
             )
         }
     }
@@ -97,11 +107,88 @@ struct CopyrightManagementView: View {
                     .font(.system(size: 20, weight: .semibold))
             }
             
-            EducationCard(title: "What is fair use?", icon: "questionmark.circle")
-            EducationCard(title: "How to file a claim", icon: "doc.text")
-            EducationCard(title: "Dispute process", icon: "arrow.triangle.branch")
+            EducationCard(
+                title: "What is fair use?",
+                icon: "questionmark.circle",
+                detail: "Fair use is a legal defense for limited use of copyrighted work, such as commentary, criticism, or education. It is decided case by case. Uploading someone else's full video is not fair use."
+            )
+            EducationCard(
+                title: "How claims appear",
+                icon: "doc.text",
+                detail: "When a match is confirmed, a claim is stored on that video. This screen lists those claims. It does not invent a clean bill of health."
+            )
+            EducationCard(
+                title: "Dispute process",
+                icon: "arrow.triangle.branch",
+                detail: "Dispute a claim from the list. That writes disputeStatus pending on the claim. The claim stays visible until it is resolved."
+            )
         }
     }
+
+    private func loadClaims() async {
+        guard let creatorId = appState.currentUser?.id, !creatorId.isEmpty else {
+            isLoading = false
+            return
+        }
+        #if canImport(FirebaseFirestore)
+        let db = Firestore.firestore()
+        var videos = (try? await db.collection("videos")
+            .whereField("userId", isEqualTo: creatorId)
+            .limit(to: 40)
+            .getDocuments())?.documents ?? []
+        if videos.isEmpty {
+            videos = (try? await db.collection("videos")
+                .whereField("creatorId", isEqualTo: creatorId)
+                .limit(to: 40)
+                .getDocuments())?.documents ?? []
+        }
+        var loaded: [StudioCopyrightClaim] = []
+        for video in videos {
+            let title = video.data()["title"] as? String ?? "Untitled"
+            let snap = try? await db.collection("videos").document(video.documentID)
+                .collection("copyrightClaims").getDocuments()
+            for doc in snap?.documents ?? [] {
+                let data = doc.data()
+                let dispute = data["disputeStatus"] as? String
+                loaded.append(StudioCopyrightClaim(
+                    id: "\(video.documentID)_\(doc.documentID)",
+                    videoId: video.documentID,
+                    claimId: doc.documentID,
+                    videoTitle: title,
+                    claimant: data["claimant"] as? String ?? data["owner"] as? String ?? "",
+                    status: data["status"] as? String ?? "Active",
+                    disputed: dispute == "pending" || dispute == "disputed"
+                ))
+            }
+        }
+        claims = loaded
+        #endif
+        isLoading = false
+    }
+
+    private func dispute(_ claim: StudioCopyrightClaim) async {
+        #if canImport(FirebaseFirestore)
+        try? await Firestore.firestore()
+            .collection("videos").document(claim.videoId)
+            .collection("copyrightClaims").document(claim.claimId)
+            .setData([
+                "disputeStatus": "pending",
+                "disputedAt": FieldValue.serverTimestamp()
+            ], merge: true)
+        #endif
+        HapticManager.shared.notification(type: .success)
+        await loadClaims()
+    }
+}
+
+private struct StudioCopyrightClaim: Identifiable {
+    let id: String
+    let videoId: String
+    let claimId: String
+    let videoTitle: String
+    let claimant: String
+    let status: String
+    let disputed: Bool
 }
 
 // Using existing CopyrightClaim model from Core/Services/ContentModerationService.swift
@@ -152,11 +239,9 @@ struct ProtectionToolCard: View {
             
             Spacer()
             
-            Button(action: {}) {
-                Text(action)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(AppTheme.Colors.primary)
-            }
+            Text(action)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(AppTheme.Colors.textSecondary)
         }
         .padding(12)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
@@ -166,22 +251,36 @@ struct ProtectionToolCard: View {
 struct EducationCard: View {
     let title: String
     let icon: String
+    let detail: String
+    @State private var isExpanded = false
     
     var body: some View {
-        Button(action: {}) {
+        Button(action: {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                isExpanded.toggle()
+            }
+        }) {
+            VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Image(systemName: icon)
                     .foregroundColor(.blue)
                 Text(title)
                     .font(.system(size: 14, weight: .medium))
                 Spacer()
-                Image(systemName: "chevron.right")
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
             }
+            if isExpanded {
+                Text(detail)
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.leading)
+            }
+            }
+            }
             .padding(12)
             .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 8))
-        }
         .buttonStyle(PlainButtonStyle())
     }
 }
